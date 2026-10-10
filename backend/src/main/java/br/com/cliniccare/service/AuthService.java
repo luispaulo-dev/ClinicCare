@@ -1,0 +1,262 @@
+package br.com.cliniccare.service;
+
+import br.com.cliniccare.domain.*;
+import com.fasterxml.jackson.databind.node.JsonNodeFactory;
+import br.com.cliniccare.dto.AuthDtos.*;
+import br.com.cliniccare.repository.*;
+import br.com.cliniccare.security.*;
+import br.com.cliniccare.tenant.TenantScope;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.http.HttpStatus;
+import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.server.ResponseStatusException;
+import java.nio.charset.StandardCharsets;
+import java.security.*;
+import java.time.*;
+import java.text.Normalizer;
+import java.util.*;
+
+@Service
+public class AuthService {
+ private static final long LOGIN_WINDOW_MILLIS = 15 * 60 * 1000L;
+ private static final int LOGIN_MAX_FAILURES = 5;
+ private static final class AttemptWindow { int failures; long startedAt; long blockedUntil; AttemptWindow(long now){startedAt=now;} }
+ private final java.util.concurrent.ConcurrentHashMap<String,AttemptWindow> attemptWindows = new java.util.concurrent.ConcurrentHashMap<>();
+ private final java.util.concurrent.atomic.AtomicInteger attemptsSinceCleanup = new java.util.concurrent.atomic.AtomicInteger();
+ private volatile String dummyPasswordHash;
+
+ /** Limpeza periódica: janelas expiradas não acumulam em memória (anti-DoS). */
+ private void cleanupExpiredWindows(long now){
+  if(attemptsSinceCleanup.incrementAndGet() < 100 && attemptWindows.size() < 1000) return;
+  attemptsSinceCleanup.set(0);
+  attemptWindows.entrySet().removeIf(e -> e.getValue().blockedUntil <= now && now - e.getValue().startedAt > 60 * 60 * 1000L);
+ }
+ /** Bloqueia se a chave já estourou o limite na janela. Chave deve vir hasheada/sem PII. */
+ public void assertNotRateLimited(String scope,String key,int maxAttempts,long windowMillis){
+  long now=System.currentTimeMillis(); cleanupExpiredWindows(now);
+  AttemptWindow w=attemptWindows.get(scope+"|"+key);
+  if(w!=null) synchronized(w){ if(w.blockedUntil>now) throw new ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS,"Muitas tentativas. Aguarde alguns minutos antes de tentar novamente."); }
+ }
+ /** Registra uma tentativa/falha e bloqueia ao atingir o limite. */
+ public void recordAttempt(String scope,String key,int maxAttempts,long windowMillis){
+  long now=System.currentTimeMillis(); cleanupExpiredWindows(now);
+  AttemptWindow w=attemptWindows.computeIfAbsent(scope+"|"+key,k->new AttemptWindow(now));
+  synchronized(w){
+   if(w.blockedUntil>now) throw new ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS,"Muitas tentativas. Aguarde alguns minutos antes de tentar novamente.");
+   if(now-w.startedAt>windowMillis){w.failures=0;w.startedAt=now;w.blockedUntil=0;}
+   w.failures++;
+   if(w.failures>=maxAttempts) w.blockedUntil=now+windowMillis;
+  }
+ }
+ public void clearAttempts(String scope,String key){attemptWindows.remove(scope+"|"+key);}
+ static void validatePasswordPolicy(String password){
+  if(password==null||password.length()<12) throw new IllegalArgumentException("A senha deve possuir ao menos 12 caracteres.");
+  if(password.getBytes(StandardCharsets.UTF_8).length>72) throw new IllegalArgumentException("A senha deve possuir no máximo 72 bytes.");
+ }
+ private final TenantRepository tenants; private final AppUserRepository users; private final PlanRepository plans; private final SubscriptionRepository subscriptions;
+ private final RefreshTokenRepository refreshTokens; private final PatientRepository patients; private final PatientPortalMembershipRepository memberships; private final TeamInvitationRepository invitations; private final TenantPlanService tenantPlanService; private final PatientPortalLinkCodeRepository portalLinkCodes; private final String frontendUrl; private final br.com.cliniccare.service.ConsentService consentService; private final PasswordEncoder encoder; private final JwtService jwt; private final TenantScope scope; private final long refreshDays;
+ public AuthService(TenantRepository tenants,AppUserRepository users,PlanRepository plans,SubscriptionRepository subscriptions,RefreshTokenRepository refreshTokens,PatientRepository patients,br.com.cliniccare.service.ConsentService consentService,PatientPortalMembershipRepository memberships,TeamInvitationRepository invitations,TenantPlanService tenantPlanService,PatientPortalLinkCodeRepository portalLinkCodes,PasswordEncoder encoder,JwtService jwt,TenantScope scope,@Value("${app.jwt.refresh-token-days}") long refreshDays,@Value("${app.frontend-url}") String frontendUrl){
+  this.tenants=tenants;this.users=users;this.plans=plans;this.subscriptions=subscriptions;this.refreshTokens=refreshTokens;this.patients=patients;this.consentService=consentService;this.memberships=memberships;this.invitations=invitations;this.tenantPlanService=tenantPlanService;this.portalLinkCodes=portalLinkCodes;this.encoder=encoder;this.jwt=jwt;this.scope=scope;this.refreshDays=refreshDays;this.frontendUrl=frontendUrl;
+ }
+ @Transactional public RegisterResponse register(RegisterRequest req){
+  String email=req.email().trim().toLowerCase(Locale.ROOT);
+  validatePasswordPolicy(req.password());
+  recordAttempt("register",hash(email),10,60*60*1000L);
+  if(users.findByEmailIgnoreCase(email).isPresent()) throw new IllegalArgumentException("Não foi possível concluir o cadastro com os dados informados. Verifique os dados, tente outro e-mail ou entre com sua conta.");
+  String accountType=req.accountType()==null||req.accountType().isBlank()?"OWNER":req.accountType().trim().toUpperCase(Locale.ROOT);
+  if("OWNER".equals(accountType)||"SOLO".equals(accountType)){
+   boolean solo="SOLO".equals(accountType)||"SOLO".equalsIgnoreCase(Objects.toString(req.operatingMode(),"TEAM"));
+   if(req.clinicName()==null||req.clinicName().isBlank())throw new IllegalArgumentException("Informe o nome da clínica.");
+   Plan plan=plans.findByCodeAndActiveTrue("CLINICA").orElseThrow(()->new IllegalStateException("Plano Clínica não cadastrado."));
+   Tenant tenant=new Tenant();tenant.setName(req.clinicName().trim());tenant.setSlug(slug(req.clinicName())+"-"+UUID.randomUUID().toString().substring(0,6));tenant.setEmail(email);tenant.setPhone(req.phone());tenant.setOperatingMode(solo?"SOLO":"TEAM");tenants.saveAndFlush(tenant);
+   scope.activate(tenant.getId());
+   AppUser user=new AppUser();user.setTenantId(tenant.getId());user.setFullName(req.fullName().trim());user.setEmail(email);user.setPasswordHash(encoder.encode(req.password()));user.setRole("CLINIC_OWNER");
+   if(solo){
+    if(req.specialtyCode()==null||req.specialtyCode().isBlank())throw new IllegalArgumentException("Informe sua especialidade ou área de atuação para configurar a agenda.");
+    if(req.workDays()==null||req.workDays().isBlank())throw new IllegalArgumentException("Selecione ao menos um dia de atendimento.");
+    if(req.workStartTime()==null||req.workEndTime()==null||!req.workEndTime().isAfter(req.workStartTime()))throw new IllegalArgumentException("Informe um horário de início e fim válido para sua agenda.");
+    Set<String> validDays=Set.of("MONDAY","TUESDAY","WEDNESDAY","THURSDAY","FRIDAY","SATURDAY","SUNDAY");
+    List<String> selectedDays=Arrays.stream(req.workDays().split(",")).map(String::trim).filter(v->!v.isBlank()).distinct().toList();
+    if(selectedDays.isEmpty()||!validDays.containsAll(selectedDays))throw new IllegalArgumentException("Há um dia da semana inválido na disponibilidade.");
+    user.setSpecialtyCode(req.specialtyCode().trim().toUpperCase(Locale.ROOT));
+    user.setWorkDays(String.join(",",selectedDays));user.setWorkStartTime(req.workStartTime());user.setWorkEndTime(req.workEndTime());
+   }
+   users.save(user);
+   Subscription sub=new Subscription();sub.setTenantId(tenant.getId());sub.setPlanId(plan.getId());sub.setStatus("TRIAL");sub.setTrialEndsAt(LocalDate.now().plusDays(14));sub.setDueDate(LocalDate.now().plusDays(14));subscriptions.save(sub);
+   return new RegisterResponse("ACTIVE",solo?"Espaço autônomo criado com sucesso. Você será o único profissional responsável pelos atendimentos.":"Clínica criada com sucesso.",issue(user,tenant.getName()));
+  }
+  if("EMPLOYEE".equals(accountType)){
+   if(req.invitationToken()==null||req.invitationToken().isBlank())throw new IllegalArgumentException("Funcionários só podem criar conta por um convite enviado pela clínica.");
+   String invitationHash=hash(req.invitationToken().trim());
+   recordAttempt("invitation-register",invitationHash,10,60*60*1000L);
+   scope.activateInvitationLookup(invitationHash);
+   TeamInvitation invitation=invitations.lockActiveByTokenHash(invitationHash)
+    .orElseThrow(()->new IllegalArgumentException("Convite inválido, já utilizado ou revogado. Solicite um novo link à clínica."));
+   if(invitation.getExpiresAt().isBefore(Instant.now()))throw new IllegalArgumentException("Este convite expirou. Solicite um novo link à clínica.");
+   scope.activate(invitation.getTenantId());
+   Tenant invitedTenant=activeTenant(invitation.getTenantId());
+   if(!Set.of("CLINIC_ADMIN","COORDINATOR","THERAPIST","RECEPTIONIST","STAFF").contains(invitation.getRole()))throw new IllegalArgumentException("O convite possui uma função inválida.");
+   scope.activate(invitedTenant.getId());
+   AppUser employee=new AppUser();employee.setTenantId(invitedTenant.getId());employee.setFullName(req.fullName().trim());employee.setEmail(email);employee.setPasswordHash(encoder.encode(req.password()));employee.setRole(invitation.getRole());employee.setActive(false);employee.setEmploymentType("SERVICE_PROVIDER");
+   users.saveAndFlush(employee);
+   invitation.setUsedAt(Instant.now());invitations.save(invitation);
+   return new RegisterResponse("PENDING_APPROVAL","Cadastro enviado para "+invitedTenant.getName()+". A clínica precisa revisar seu perfil, configurar remuneração e ativar o acesso.",null);
+  }
+  if("PATIENT".equals(accountType)){
+   if(!Boolean.TRUE.equals(req.termsAccepted()))throw new IllegalArgumentException("Para criar o acesso, confirme que leu e aceita a Política de Privacidade e o tratamento dos dados necessários ao atendimento.");
+   if(req.portalLinkCode()==null||req.portalLinkCode().isBlank())throw new IllegalArgumentException("O cadastro de paciente exige um código individual de uso único emitido pela clínica.");
+   return registerPatientUsingPortalCode(req,email);
+   /* O cadastro direto por lista pública de clínicas foi desativado para impedir enumeração e associação por e-mail. */
+
+  }
+  throw new IllegalArgumentException("Selecione se o cadastro é de paciente, funcionário ou dono da clínica.");
+ }
+ private RegisterResponse registerPatientUsingPortalCode(RegisterRequest req,String email){
+  String hash=hash(req.portalLinkCode().trim());
+  recordAttempt("portal-code",hash,10,60*60*1000L);
+  scope.activatePortalCodeLookup(hash);
+  PatientPortalLinkCode link=portalLinkCodes.findByTokenHashAndUsedAtIsNullAndRevokedAtIsNull(hash)
+   .orElseThrow(()->new IllegalArgumentException("Código de acesso inválido, expirado ou já utilizado. Solicite um novo código à clínica."));
+  if(link.getExpiresAt().isBefore(Instant.now()))throw new IllegalArgumentException("Este código expirou. Solicite um novo código à clínica.");
+  UUID tenantId=link.getTenantId();scope.activate(tenantId);
+  Tenant tenant=activeTenant(tenantId);ensureTenantSubscription(tenantId);
+  if(!tenantPlanService.hasFeatureForTenant(tenantId,"portal"))throw new IllegalArgumentException("O portal não está habilitado no plano desta clínica.");
+  Patient patient=patients.findByIdAndTenantId(link.getPatientId(),tenantId).orElseThrow(()->new IllegalArgumentException("O cadastro de paciente associado ao código não está mais disponível."));
+  if(!"ACTIVE".equals(patient.getStatus()))throw new IllegalArgumentException("O cadastro de paciente não está ativo.");
+  if(memberships.findByTenantIdAndPatientId(tenantId,patient.getId()).isPresent())throw new IllegalArgumentException("Este paciente já possui uma conta de portal vinculada.");
+  AppUser user=new AppUser();user.setTenantId(tenantId);user.setPatientId(patient.getId());user.setFullName(req.fullName().trim());user.setEmail(email);user.setPasswordHash(encoder.encode(req.password()));user.setRole("PATIENT");user.setActive(true);users.saveAndFlush(user);
+  patient.setLgpdConsent(true);patient.setConsentAt(Instant.now());patients.save(patient);
+  scope.activateForUser(tenantId,user.getId());
+  PatientPortalMembership membership=new PatientPortalMembership();membership.setTenantId(tenantId);membership.setPatientId(patient.getId());membership.setUserId(user.getId());memberships.save(membership);
+  link.setUsedAt(Instant.now());portalLinkCodes.save(link);
+  consentService.record(tenantId,patient.getId(),"PRIVACY_AND_DATA_PROCESSING","1.0",true,"PATIENT_PORTAL_REGISTRATION",user.getId(),null);
+  return new RegisterResponse("ACTIVE","Acesso ao portal vinculado ao cadastro indicado pela clínica.",issue(user,tenant.getName(),tenantId,patient.getId()));
+ }
+ @Transactional(readOnly=true) public InvitationPreview previewInvitation(String rawToken){
+  if(rawToken==null||rawToken.isBlank())throw new IllegalArgumentException("Link de convite inválido.");
+  String tokenHash=hash(rawToken.trim());
+  recordAttempt("invitation-preview",tokenHash,20,LOGIN_WINDOW_MILLIS);
+  scope.activateInvitationLookup(tokenHash);
+  TeamInvitation invitation=invitations.findByTokenHashAndUsedAtIsNullAndRevokedAtIsNull(tokenHash)
+   .orElseThrow(()->new ResponseStatusException(HttpStatus.NOT_FOUND,"Convite inválido, utilizado ou revogado."));
+  if(invitation.getExpiresAt().isBefore(Instant.now()))throw new ResponseStatusException(HttpStatus.GONE,"Este convite expirou. Solicite outro link à clínica.");
+  scope.activate(invitation.getTenantId());
+  Tenant tenant=tenants.findById(invitation.getTenantId()).filter(t->"ACTIVE".equals(t.getStatus()))
+   .orElseThrow(()->new ResponseStatusException(HttpStatus.GONE,"A clínica deste convite não está disponível."));
+  return new InvitationPreview(tenant.getName(),invitation.getRole(),invitation.getExpiresAt());
+ }
+ @Transactional(readOnly=true) public List<PublicClinic> publicClinics(){
+  // O diretório público foi removido. A clínica entrega um código individual de uso único ao paciente.
+  return List.of();
+ }
+ private Tenant resolveClinic(String clinicSlug){
+  if(clinicSlug==null||clinicSlug.isBlank())throw new IllegalArgumentException("Selecione a clínica à qual deseja se vincular.");
+  Tenant tenant=tenants.findBySlug(clinicSlug.trim()).orElseThrow(()->new IllegalArgumentException("Clínica não encontrada. Selecione uma clínica disponível."));
+  if(!"ACTIVE".equals(tenant.getStatus()))throw new IllegalArgumentException("Esta clínica não está aceitando novos cadastros.");
+  if(!tenantPlanService.hasFeatureForTenant(tenant.getId(),"portal"))throw new IllegalArgumentException("O portal do paciente não está habilitado nesta clínica.");
+  return tenant;
+ }
+ @Transactional public AuthResponse login(LoginRequest req){ return login(req, "unknown"); }
+ @Transactional public AuthResponse login(LoginRequest req, String remoteAddress){
+  String normalizedEmail=req.email().trim().toLowerCase(Locale.ROOT);
+  String rateKey=hash(Objects.toString(remoteAddress,"unknown")+"|"+normalizedEmail);
+  assertNotRateLimited("login",rateKey,LOGIN_MAX_FAILURES,LOGIN_WINDOW_MILLIS);
+  AppUser user=users.findByEmailIgnoreCase(normalizedEmail).orElse(null);
+  // BCrypt dummy para usuário inexistente: reduz enumeração por timing.
+  String hashToCheck=user!=null?user.getPasswordHash():dummyHash();
+  boolean passwordOk=req.password()!=null && encoder.matches(req.password(),hashToCheck);
+  if(user==null || !user.isActive() || !passwordOk){
+   recordAttempt("login",rateKey,LOGIN_MAX_FAILURES,LOGIN_WINDOW_MILLIS);
+   throw new ResponseStatusException(HttpStatus.UNAUTHORIZED,"E-mail ou senha inválidos.");
+  }
+  clearAttempts("login",rateKey);
+  user.setLastLoginAt(Instant.now());
+  if("PATIENT".equals(user.getRole())){
+   PatientPortalMembership membership=defaultMembership(user);
+   Tenant tenant=activeTenant(membership.getTenantId());
+   ensureTenantSubscription(tenant.getId());
+   return issue(user,tenant.getName(),membership.getTenantId(),membership.getPatientId());
+  }
+  String clinic="ClinicCare";
+  if(user.getTenantId()!=null){Tenant tenant=activeTenant(user.getTenantId());ensureTenantSubscription(user.getTenantId());scope.activate(user.getTenantId());clinic=tenant.getName();}
+  return issue(user,clinic);
+ }
+ @Transactional(noRollbackFor = ResponseStatusException.class) public AuthResponse refresh(RefreshRequest req){
+  String hash=hash(req.refreshToken());
+  recordAttempt("refresh",hash,30,LOGIN_WINDOW_MILLIS);
+  RefreshToken token=refreshTokens.findByTokenHash(hash).orElseThrow(()->new ResponseStatusException(HttpStatus.UNAUTHORIZED,"Refresh token inválido."));
+  if(token.getRevokedAt()!=null){
+   // Reuso de refresh já rotacionado/revogado: possível roubo -> revoga a família inteira.
+   refreshTokens.revokeAllActiveByUserId(token.getUserId(),Instant.now());
+   throw new ResponseStatusException(HttpStatus.UNAUTHORIZED,"Sessão inválida. Entre novamente.");
+  }
+  if(token.getExpiresAt().isBefore(Instant.now())){refreshTokens.revokeIfActive(token.getId(),Instant.now());throw new ResponseStatusException(HttpStatus.UNAUTHORIZED,"Sessão expirada. Entre novamente.");}
+  AppUser user=users.findById(token.getUserId()).orElseThrow(()->new ResponseStatusException(HttpStatus.UNAUTHORIZED,"Usuário não encontrado."));
+  if (!user.isActive()) { refreshTokens.revokeIfActive(token.getId(),Instant.now()); throw new ResponseStatusException(HttpStatus.UNAUTHORIZED,"Esta conta está desativada. Entre em contato com a clínica."); }
+  if(refreshTokens.revokeIfActive(token.getId(),Instant.now())==0){
+   refreshTokens.revokeAllActiveByUserId(token.getUserId(),Instant.now());
+   throw new ResponseStatusException(HttpStatus.UNAUTHORIZED,"Sessão inválida. Entre novamente.");
+  }
+  if("PATIENT".equals(user.getRole())){
+   UUID tenantId=token.getTenantId()!=null?token.getTenantId():user.getTenantId();
+   UUID patientId=token.getPatientId()!=null?token.getPatientId():user.getPatientId();
+   if(tenantId==null||patientId==null)throw new ResponseStatusException(HttpStatus.UNAUTHORIZED,"Vínculo de clínica do paciente não encontrado. Entre novamente.");
+   scope.activateForUser(tenantId,user.getId());
+   if(!memberships.existsByTenantIdAndUserIdAndPatientId(tenantId,user.getId(),patientId))throw new ResponseStatusException(HttpStatus.UNAUTHORIZED,"O vínculo com esta clínica não está mais ativo.");
+   Tenant tenant=activeTenant(tenantId);ensureTenantSubscription(tenantId);
+   return issue(user,tenant.getName(),tenantId,patientId);
+  }
+  String clinic="ClinicCare";
+  if(user.getTenantId()!=null){Tenant tenant=activeTenant(user.getTenantId());ensureTenantSubscription(user.getTenantId());scope.activate(user.getTenantId());clinic=tenant.getName();}
+  return issue(user,clinic);
+ }
+ @Transactional public AuthResponse switchPortalClinic(UUID userId, UUID tenantId){
+  AppUser user=users.findById(userId).filter(u->u.isActive()&&"PATIENT".equals(u.getRole())).orElseThrow(()->new ResponseStatusException(HttpStatus.FORBIDDEN,"Somente pacientes podem alternar a clínica do portal."));
+  scope.activateForUser(user.getTenantId(),user.getId());
+  PatientPortalMembership membership=memberships.findByTenantIdAndUserId(tenantId,userId).orElseThrow(()->new ResponseStatusException(HttpStatus.FORBIDDEN,"Sua conta não está vinculada a esta clínica."));
+  Tenant tenant=activeTenant(tenantId);
+  ensureTenantSubscription(tenantId);
+  if(!tenantPlanService.hasFeatureForTenant(tenantId,"portal"))throw new ResponseStatusException(HttpStatus.FORBIDDEN,"O portal do paciente não está habilitado nesta clínica.");
+  refreshTokens.revokeAllActiveByUserId(userId,Instant.now());
+  return issue(user,tenant.getName(),tenantId,membership.getPatientId());
+ }
+ private PatientPortalMembership defaultMembership(AppUser user){
+  UUID baseTenant=user.getTenantId();
+  if(baseTenant==null)throw new ResponseStatusException(HttpStatus.UNAUTHORIZED,"Conta de paciente sem clínica inicial.");
+  scope.activateForUser(baseTenant,user.getId());
+  List<PatientPortalMembership> links=memberships.findAllByUserIdOrderByCreatedAtAsc(user.getId());
+  return links.stream().filter(m->m.getTenantId().equals(baseTenant)&&m.getPatientId().equals(user.getPatientId()))
+   .filter(m->usablePortalTenant(m.getTenantId())).findFirst()
+   .or(()->links.stream().filter(m->usablePortalTenant(m.getTenantId())).findFirst())
+   .orElseThrow(()->new ResponseStatusException(HttpStatus.UNAUTHORIZED,"Nenhuma clínica ativa está vinculada a esta conta."));
+ }
+ private boolean usablePortalTenant(UUID tenantId){
+  Tenant tenant=tenants.findById(tenantId).orElse(null);
+  return tenant!=null&&"ACTIVE".equals(tenant.getStatus())&&tenantPlanService.hasFeatureForTenant(tenantId,"portal");
+ }
+ private Tenant activeTenant(UUID tenantId){
+  Tenant tenant=tenants.findById(tenantId).orElseThrow(()->new ResponseStatusException(HttpStatus.UNAUTHORIZED,"Clínica não encontrada."));
+  if(!"ACTIVE".equals(tenant.getStatus()))throw new ResponseStatusException(HttpStatus.FORBIDDEN,"O acesso desta clínica está suspenso.");
+  return tenant;
+ }
+ private void ensureTenantSubscription(UUID tenantId){
+  scope.activate(tenantId);
+  Subscription subscription=subscriptions.findFirstByTenantIdOrderByCreatedAtDesc(tenantId).orElse(null);
+  if(subscription!=null&&"CANCELED".equals(subscription.getStatus()))throw new ResponseStatusException(HttpStatus.FORBIDDEN,"A assinatura desta clínica foi cancelada.");
+ }
+ @Transactional public void logout(String raw){if(raw==null||raw.isBlank())return;refreshTokens.findByTokenHashAndRevokedAtIsNull(hash(raw)).ifPresent(t->refreshTokens.revokeIfActive(t.getId(),Instant.now()));}
+
+ @Transactional public void changePassword(UUID userId,String currentPassword,String newPassword){validatePasswordPolicy(newPassword);AppUser user=users.findById(userId).orElseThrow(()->new NoSuchElementException("Usuário não encontrado."));if(currentPassword==null||!encoder.matches(currentPassword,user.getPasswordHash()))throw new IllegalArgumentException("Senha atual incorreta.");user.setPasswordHash(encoder.encode(newPassword));user.setMustChangePassword(false);user.setPasswordChangedAt(Instant.now());users.saveAndFlush(user);refreshTokens.revokeAllActiveByUserId(userId,Instant.now());}
+ private AuthResponse issue(AppUser user,String clinic){return issue(user,clinic,user.getTenantId(),user.getPatientId());}
+ private AuthResponse issue(AppUser user,String clinic,UUID contextTenantId,UUID contextPatientId){
+  AuthPrincipal principal=new AuthPrincipal(user.getId(),contextTenantId,user.getEmail(),user.getRole(),user.getFullName(),contextPatientId);
+  String raw=Base64.getUrlEncoder().withoutPadding().encodeToString(randomBytes(48)); RefreshToken token=new RefreshToken();token.setUserId(user.getId());token.setTenantId(contextTenantId);token.setPatientId(contextPatientId);token.setTokenHash(hash(raw));token.setExpiresAt(Instant.now().plus(Duration.ofDays(refreshDays)));refreshTokens.save(token);
+  return new AuthResponse(jwt.generateAccessToken(principal,user.getPasswordChangedAt()),raw,new UserView(user.getId().toString(),user.getFullName(),user.getEmail(),user.getRole(),contextTenantId==null?null:contextTenantId.toString(),contextPatientId==null?null:contextPatientId.toString(),user.getEmploymentType()),clinic,user.isMustChangePassword());
+ }
+ private String dummyHash(){String h=dummyPasswordHash;if(h==null){h=encoder.encode("cliniccare-dummy-password-for-timing");dummyPasswordHash=h;}return h;}
+ private byte[] randomBytes(int n){byte[] b=new byte[n];new SecureRandom().nextBytes(b);return b;}
+ private String hash(String value){try{return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(value.getBytes(StandardCharsets.UTF_8)));}catch(NoSuchAlgorithmException e){throw new IllegalStateException(e);}}
+ private String slug(String value){String n=Normalizer.normalize(value,Normalizer.Form.NFD).replaceAll("\\p{M}","").toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9]+","-").replaceAll("(^-|-$)","");return n.isBlank()?"clinica":n;}
+}
