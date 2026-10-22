@@ -1,0 +1,11 @@
+package br.com.cliniccare.controller;
+import br.com.cliniccare.domain.CostCenter; import br.com.cliniccare.repository.CostCenterRepository; import br.com.cliniccare.tenant.*;
+import org.springframework.transaction.annotation.Transactional; import org.springframework.web.bind.annotation.*; import java.util.*;
+@RestController @RequestMapping("/api/cost-centers")
+public class CostCenterController {
+ private final CostCenterRepository repo;private final TenantScope scope;private final br.com.cliniccare.service.TenantPlanService planService;public CostCenterController(CostCenterRepository r,TenantScope s,br.com.cliniccare.service.TenantPlanService ps){repo=r;scope=s;planService=ps;}
+ public record Request(String name,String code,Boolean active){}
+ @GetMapping @Transactional(readOnly=true) @org.springframework.security.access.prepost.PreAuthorize("@permissionGuard.allowed(authentication, 'CATALOG_READ')") public List<CostCenter> list(){planService.requireFeature("centros_custo","Centros de custo");UUID t=TenantAccess.tenantId();scope.activate(t);return repo.findAllByTenantIdOrderByNameAsc(t);}
+ @PostMapping @Transactional @org.springframework.security.access.prepost.PreAuthorize("@permissionGuard.allowed(authentication, 'CATALOG_WRITE')") public CostCenter create(@RequestBody Request r){planService.requireFeature("centros_custo","Centros de custo");if(r.name()==null||r.name().isBlank())throw new IllegalArgumentException("Informe o nome do centro de custo.");UUID t=TenantAccess.tenantId();scope.activate(t);CostCenter c=new CostCenter();c.setTenantId(t);c.setName(r.name().trim());c.setCode(r.code());return repo.save(c);}
+ @PutMapping("/{id}") @Transactional @org.springframework.security.access.prepost.PreAuthorize("@permissionGuard.allowed(authentication, 'CATALOG_WRITE')") public CostCenter update(@PathVariable UUID id,@RequestBody Request r){planService.requireFeature("centros_custo","Centros de custo");UUID t=TenantAccess.tenantId();scope.activate(t);CostCenter c=repo.findByIdAndTenantId(id,t).orElseThrow(()->new NoSuchElementException("Centro de custo não encontrado."));if(r.name()!=null){if(r.name().isBlank())throw new IllegalArgumentException("Informe o nome do centro de custo.");c.setName(r.name().trim());}c.setCode(r.code()==null||r.code().isBlank()?null:r.code().trim());if(r.active()!=null)c.setActive(r.active());return c;}
+}
