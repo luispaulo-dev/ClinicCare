@@ -1,0 +1,109 @@
+name: cliniccare_v21_7_demo
+
+services:
+  db:
+    image: postgres:16-alpine
+    container_name: cliniccare-db
+    restart: "no"
+    environment:
+      POSTGRES_DB: cliniccare
+      POSTGRES_USER: cliniccare
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Configure POSTGRES_PASSWORD in .env}
+      APP_DB_PASSWORD: ${APP_DB_PASSWORD:?Configure APP_DB_PASSWORD in .env}
+      TZ: America/Sao_Paulo
+    ports: ["127.0.0.1:5432:5432"]
+    volumes: ["cliniccare_pgdata:/var/lib/postgresql/data", "./initdb:/docker-entrypoint-initdb.d:ro"]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U cliniccare -d cliniccare"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+  api:
+    build: ./backend
+    container_name: cliniccare-api
+    restart: "no"
+    environment:
+      SPRING_DATASOURCE_URL: jdbc:postgresql://db:5432/cliniccare
+      SPRING_DATASOURCE_USERNAME: cliniccare_app
+      SPRING_DATASOURCE_PASSWORD: ${APP_DB_PASSWORD:?Configure APP_DB_PASSWORD in .env}
+      SPRING_FLYWAY_USER: cliniccare
+      SPRING_FLYWAY_PASSWORD: ${POSTGRES_PASSWORD:?Configure POSTGRES_PASSWORD in .env}
+      JWT_SECRET: ${JWT_SECRET:?Configure JWT_SECRET in .env}
+      FRONTEND_URL: ${FRONTEND_URL:-http://localhost:5174}
+      UPLOADS_DIR: /app/uploads
+      BILLING_SIMULATION: ${BILLING_SIMULATION:-false}
+      SUPER_ADMIN_EMAIL: ${SUPER_ADMIN_EMAIL:-}
+      SUPER_ADMIN_PASSWORD: ${SUPER_ADMIN_PASSWORD:-}
+      SUPER_ADMIN_NAME: ${SUPER_ADMIN_NAME:-Administrador da plataforma}
+      DEMO_SEED_ENABLED: ${DEMO_SEED_ENABLED:-false}
+      SPRING_FLYWAY_LOCATIONS: ${SPRING_FLYWAY_LOCATIONS:-classpath:db/migration}
+      SPRINGDOC_ENABLED: ${SPRINGDOC_ENABLED:-false}
+      TZ: America/Sao_Paulo
+    ports: ["127.0.0.1:8080:8080"]
+    volumes: ["cliniccare_uploads:/app/uploads"]
+    depends_on:
+      db: {condition: service_healthy}
+    healthcheck:
+      test: ["CMD", "java", "-cp", "/app", "Healthcheck"]
+      interval: 10s
+      timeout: 5s
+      retries: 18
+      start_period: 45s
+  frontend:
+    build: ./frontend
+    container_name: cliniccare-frontend
+    restart: "no"
+    ports: ["127.0.0.1:5174:80"]
+    depends_on:
+      api: {condition: service_healthy}
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q --spider http://127.0.0.1/ || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 10s
+  tests:
+    profiles: ["test"]
+    image: docker:27-cli
+    container_name: cliniccare-tests
+    restart: "no"
+    environment:
+      HOST_PROJECT_DIR: ${HOST_PROJECT_DIR:-${PWD}}
+      SUPER_ADMIN_EMAIL: ${SUPER_ADMIN_EMAIL:-}
+      SUPER_ADMIN_PASSWORD: ${SUPER_ADMIN_PASSWORD:-}
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - .:/project:ro
+    working_dir: /project
+    entrypoint: ["sh", "-c"]
+    command:
+      - >-
+        apk add --no-cache bash >/dev/null &&
+        echo '[1/3] Testes frontend' && bash scripts/test-frontend-docker.sh &&
+        echo '[2/3] Testes backend' && bash scripts/test-backend-docker.sh &&
+        echo '[3/3] Testes E2E' && bash scripts/test-e2e-docker.sh &&
+        echo 'BATERIA CONCLUÍDA COM SUCESSO'
+    depends_on:
+      db: {condition: service_healthy}
+      api: {condition: service_healthy}
+      frontend: {condition: service_healthy}
+  pgadmin:
+    profiles: ["admin-tools"]
+    image: dpage/pgadmin4:8
+    container_name: cliniccare-pgadmin
+    restart: "no"
+    environment:
+      PGADMIN_DEFAULT_EMAIL: ${PGADMIN_EMAIL:-admin@cliniccare.com.br}
+      PGADMIN_DEFAULT_PASSWORD: ${PGADMIN_PASSWORD:?Configure PGADMIN_PASSWORD in .env}
+      PGADMIN_CONFIG_SERVER_MODE: "True"
+    ports: ["127.0.0.1:5050:80"]
+    volumes: ["cliniccare_pgadmin:/var/lib/pgadmin"]
+    depends_on: [db]
+volumes:
+  # Nomes fixos: extrair uma nova versão em outra pasta não cria outro banco.
+  cliniccare_pgdata:
+    name: cliniccare_v21_7_pgdata
+  cliniccare_uploads:
+    name: cliniccare_v21_7_uploads
+  cliniccare_pgadmin:
+    name: cliniccare_v21_7_pgadmin
