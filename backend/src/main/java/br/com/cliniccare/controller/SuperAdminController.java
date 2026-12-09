@@ -1,0 +1,11 @@
+package br.com.cliniccare.controller;
+import br.com.cliniccare.domain.*; import br.com.cliniccare.repository.*;
+import org.springframework.security.access.prepost.PreAuthorize; import org.springframework.transaction.annotation.Transactional; import org.springframework.web.bind.annotation.*;
+import java.util.*;
+@RestController @RequestMapping("/api/super-admin") @PreAuthorize("hasRole('SUPER_ADMIN')")
+public class SuperAdminController {
+ private final TenantRepository tenants;private final SubscriptionRepository subs;private final AppUserRepository users;private final br.com.cliniccare.tenant.TenantScope scope;private final PlanRepository planRepository;public SuperAdminController(TenantRepository t,SubscriptionRepository s,AppUserRepository u,br.com.cliniccare.tenant.TenantScope sc,PlanRepository pr){tenants=t;subs=s;users=u;scope=sc;planRepository=pr;}
+ @GetMapping("/tenants") @Transactional(readOnly=true) public List<Map<String,Object>> tenants(){return tenants.findAll().stream().map(t->{scope.activate(t.getId());Subscription sub=subs.findFirstByTenantIdOrderByCreatedAtDesc(t.getId()).orElse(null);Map<String,Object> m=new LinkedHashMap<>();m.put("id",t.getId());m.put("name",t.getName());m.put("email",t.getEmail());m.put("status",t.getStatus());m.put("subscriptionStatus",sub==null?"NONE":sub.getStatus());m.put("dueDate",sub==null?null:sub.getDueDate());m.put("users",users.countByTenantIdAndActiveTrueAndRoleNot(t.getId(),"PATIENT"));return m;}).toList();}
+ @PatchMapping("/tenants/{id}/status") @Transactional public Map<String,String> status(@PathVariable UUID id,@RequestBody(required=false) Map<String,String> body){Tenant t=tenants.findById(id).orElseThrow(()->new NoSuchElementException("Clínica não encontrada."));String status=body==null?null:body.get("status");if(status==null||!Set.of("ACTIVE","SUSPENDED","CANCELED").contains(status))throw new IllegalArgumentException("Status inválido.");String reason=body.get("reason");if(reason!=null&&reason.length()>500)throw new IllegalArgumentException("O motivo deve ter até 500 caracteres.");t.setStatus(status);Map<String,String> result=new LinkedHashMap<>();result.put("status",status);result.put("reason",reason==null?"":reason.trim());return result;}
+ @GetMapping("/plans") public List<Plan> plans(){return planRepository.findAllByActiveTrueOrderByMonthlyPriceAsc();}
+}
