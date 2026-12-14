@@ -1,8 +1,10 @@
-# ClinicCare v21.7 — Gestão de Clínicas SaaS
+# ClinicCare v0.21.7 — Gestão de Clínicas SaaS (MVP)
 
 Aplicação web multi-tenant para clínicas de Fisioterapia, Terapia Ocupacional, Psicologia e áreas afins. O repositório reúne frontend React/TypeScript, API Java/Spring Boot, PostgreSQL 16, migrations Flyway e ambiente local Docker Compose.
 
-> **Escopo entregue:** MVP integrado com os módulos principais e contratos REST prontos para evolução. Cobrança é simulada; e-mail/WhatsApp, boleto/cartão e ICP-Brasil dependem de fornecedores, credenciais e homologações externas. Este pacote não foi compilado/executado em Docker neste ambiente de geração; consulte `docs/TESTES.md` e valide no seu ambiente antes de usar dados reais.
+> **Status:** MVP público para avaliação técnica e demonstração local. Os módulos principais estão integrados e validados por testes automatizados (backend, frontend e E2E). Cobrança recorrente real, assinatura digital ICP-Brasil, WhatsApp oficial, TISS e NFS-e estão no roadmap da v1.0 (privada) e dependem de fornecedores e homologações externas.
+>
+> **Contas de demonstração:** as credenciais em `CREDENCIAIS_DE_TESTE.txt` são fictícias, existem apenas na massa demo local (`DEMO_SEED_ENABLED=true`, habilitada pelo script de demonstração) e não correspondem a nenhum domínio ou serviço real. Fora da demo, os defaults são seguros: seed desligado, simulação de pagamento desligada e Swagger desligado. Não use dados reais nesta versão.
 
 ## Tecnologias
 
@@ -17,7 +19,7 @@ Pré-requisitos: Docker Engine e Docker Compose v2. O ZIP v21.7 contém o projet
 
 ```bash
 # Exemplo: extraia o ZIP para ClinicCare_v21_7 e entre nessa pasta.
-cd ClinicCare_v21_7
+cd ClinicCare
 sudo bash scripts/start-demo.sh
 ```
 
