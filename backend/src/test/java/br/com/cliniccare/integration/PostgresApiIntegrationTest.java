@@ -206,8 +206,8 @@ class PostgresApiIntegrationTest {
         mvc.perform(post("/api/portal/clinics/link")
                 .header("Authorization", "Bearer " + patientToken)
                 .contentType(MediaType.APPLICATION_JSON)
-                .content(mapper.writeValueAsBytes(java.util.Map.of("clinicSlug", "clinica-nao-aprovada"))))
-            .andExpect(status().isForbidden());
+                .content(mapper.writeValueAsBytes(java.util.Map.of("code", "CODIGO-INVALIDO"))))
+            .andExpect(status().isBadRequest());
 
         MvcResult switched = mvc.perform(post("/api/portal/clinics/{tenantId}/switch", otherTenant)
                 .header("Authorization", "Bearer " + patientToken))
