@@ -17,5 +17,13 @@ frontend/test-results/
 frontend/node_modules/
 frontend/dist/
 
-# ferramentas locais de manutenção do histórico
-RECONSTRUIR_HISTORICO.py
+
+# dados locais e backups (nunca versionar)
+uploads/
+**/uploads/
+*.dump
+*.sql.gz
+*.backup
+
+# notas locais
+/docs/
