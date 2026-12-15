@@ -1,81 +1,55 @@
-CLINICCARE v21.7 — CREDENCIAIS LOCAIS DE DEMONSTRAÇÃO
-====================================================
+Contas da demonstração local
+============================
 
-Todas as contas abaixo são fictícias e destinadas exclusivamente ao ambiente
-local de demonstração. A senha geral das contas sem indicação diferente é:
-ClinicCare@2026
+São usuários fictícios, criados só na massa de dados local
+(scripts/start-demo.sh). A senha de quase todos é ClinicCare@2026.
+Não exponha essa instalação na internet e não coloque dado real aqui.
 
-CLÍNICA MODELO CLINICCARE — CLÍNICA 1
-------------------------------------
+Clínica Modelo
+--------------
 Proprietária: proprietaria@cliniccare.demo
-Terapeuta seed original: terapeuta@cliniccare.demo
-Recepção seed original: recepcao@cliniccare.demo
+Terapeuta: terapeuta@cliniccare.demo
+Recepção: recepcao@cliniccare.demo
 Terapeuta 2: therapist2.clinica1@cliniccare.demo
-Coordenação 1: coordinator1.clinica1@cliniccare.demo
+Coordenação: coordinator1.clinica1@cliniccare.demo
 Coordenação 2: coordinator2.clinica1@cliniccare.demo
 Recepção 2: receptionist2.clinica1@cliniccare.demo
-Apoio 1: staff1.clinica1@cliniccare.demo
+Apoio: staff1.clinica1@cliniccare.demo
 Apoio 2: staff2.clinica1@cliniccare.demo
-Administrador 1: clinic_admin1.clinica1@cliniccare.demo
+Administrador: clinic_admin1.clinica1@cliniccare.demo
 Administrador 2: clinic_admin2.clinica1@cliniccare.demo
 
-CLÍNICA HORIZONTE CLINICCARE — CLÍNICA 2
-----------------------------------------
+Clínica Horizonte
+-----------------
 Proprietário: andre.proprietario@cliniccare.demo
-Terapeuta 1: therapist1.clinica2@cliniccare.demo
+Terapeuta: therapist1.clinica2@cliniccare.demo
 Terapeuta 2: therapist2.clinica2@cliniccare.demo
-Coordenação 1: coordinator1.clinica2@cliniccare.demo
+Coordenação: coordinator1.clinica2@cliniccare.demo
 Coordenação 2: coordinator2.clinica2@cliniccare.demo
-Recepção 1: receptionist1.clinica2@cliniccare.demo
+Recepção: receptionist1.clinica2@cliniccare.demo
 Recepção 2: receptionist2.clinica2@cliniccare.demo
-Apoio 1: staff1.clinica2@cliniccare.demo
+Apoio: staff1.clinica2@cliniccare.demo
 Apoio 2: staff2.clinica2@cliniccare.demo
-Administrador 1: clinic_admin1.clinica2@cliniccare.demo
+Administrador: clinic_admin1.clinica2@cliniccare.demo
 Administrador 2: clinic_admin2.clinica2@cliniccare.demo
 
-ESPAÇOS AUTÔNOMOS — MODO SOLO
------------------------------
+Profissionais autônomos
+-----------------------
 Ana Ribeiro: autonomo.ana@cliniccare.demo
 Marcos Lima: autonomo.marcos@cliniccare.demo
 
-PORTAL DO PACIENTE
+Portal do paciente
 ------------------
-Paciente com vínculos de demonstração: joao.paciente@cliniccare.demo
-Senha: ClinicCare@2026
+joao.paciente@cliniccare.demo (senha ClinicCare@2026)
+paciente@teste.demo (senha Senha12345)
 
-Paciente de teste: paciente@teste.demo
-Senha: Senha12345
-
-SUPERADMIN LOCAL
-----------------
-E-mail padrão: superadmin@cliniccare.local
-Senha: aleatória, gerada em `.env` na primeira inicialização; consulte `SUPER_ADMIN_PASSWORD`.
-
-O SuperAdmin é criado no primeiro início da API a partir das variáveis
-SUPER_ADMIN_EMAIL e SUPER_ADMIN_PASSWORD do `.env` local. Em instalação
-nova, o script `scripts/start-demo.sh` gera a senha aleatória. O bootstrap
-não sobrescreve senha, papel ou status de uma conta que já exista.
-
-INICIALIZAÇÃO
--------------
-Na raiz do projeto:
-  sudo bash scripts/start-demo.sh
-
-Para executar a bateria completa:
-  sudo bash scripts/start-and-test.sh
-
-Para restaurar a massa de demonstração (o banco atual será salvo em backup
-antes da substituição):
-  sudo bash scripts/reset-demo.sh
-
-IMPORTANTE
+Superadmin
 ----------
-Estas credenciais seed são exclusivamente para demonstração local com dados
-fictícios. Não exponha portas à internet, não use dados reais de pacientes e
-não reutilize essas senhas em produção. As portas Docker são limitadas a
-127.0.0.1. O SuperAdmin usa senha aleatória individual, armazenada no `.env`.
+superadmin@cliniccare.local — a senha é gerada na primeira subida e
+fica no .env local (SUPER_ADMIN_PASSWORD).
 
-A lista corresponde às contas semeadas nas migrations V4, V10, V12 e V18.
-Pacientes fictícios adicionais criados pelas migrations não recebem
-necessariamente usuário de login; o acesso ao portal deve ser concedido pela
-equipe da clínica após confirmar o cadastro.
+Comandos
+--------
+Subir a demo:           bash scripts/start-demo.sh
+Rodar os testes:        bash scripts/start-and-test.sh
+Voltar à massa inicial: bash scripts/reset-demo.sh
