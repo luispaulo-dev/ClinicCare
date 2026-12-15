@@ -10,3 +10,9 @@ frontend/playwright-report
 frontend/test-results
 backups/*.dump
 *.log
+
+uploads
+**/uploads
+*.dump
+*.sql.gz
+*.backup
