@@ -87,6 +87,11 @@ public class TeamController {
         if (!actorIsOwner() && Set.of("CLINIC_OWNER", "CLINIC_ADMIN").contains(requestedRole))
             throw new org.springframework.security.access.AccessDeniedException("Somente o proprietário pode criar ou promover administradores.");
     }
+    private void requireOwnerForClinicalRole(String role) {
+        // Quem define credencial/ativa terapeuta acessa prontuário por impersonação: só o proprietário.
+        if (!actorIsOwner() && "THERAPIST".equals(role))
+            throw new org.springframework.security.access.AccessDeniedException("Somente o proprietário pode criar, convidar, ativar ou redefinir a senha de terapeutas.");
+    }
     private void requireCanManagePrivileged(AppUser target) {
         if (!actorIsOwner() && Set.of("CLINIC_OWNER", "CLINIC_ADMIN").contains(target.getRole()))
             throw new org.springframework.security.access.AccessDeniedException("Somente o proprietário pode gerenciar administradores.");
@@ -100,7 +105,7 @@ public class TeamController {
     @PostMapping("/invitations") @Transactional
     public Map<String,Object> createInvitation(@RequestBody @Valid InvitationRequest request) {
         planService.requireFeature("agenda", "Assinatura ativa"); UUID tenant = TenantAccess.tenantId(); scope.activate(tenant); requireTeamMode(tenant);
-        String role = request.role().trim().toUpperCase(Locale.ROOT); requireCanAssignRole(role); validateRole(role); checkProfessionalLimit(tenant, role, null, null, true);
+        String role = request.role().trim().toUpperCase(Locale.ROOT); requireCanAssignRole(role); requireOwnerForClinicalRole(role); validateRole(role); checkProfessionalLimit(tenant, role, null, null, true);
         byte[] bytes = new byte[32]; new java.security.SecureRandom().nextBytes(bytes);
         String rawToken = Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
         TeamInvitation invitation = new TeamInvitation(); invitation.setTenantId(tenant); invitation.setRole(role);
@@ -155,7 +160,7 @@ public class TeamController {
         String email = request.email().trim().toLowerCase(Locale.ROOT);
         String role = request.role().trim().toUpperCase(Locale.ROOT);
         if (users.findByEmailIgnoreCase(email).isPresent()) throw new IllegalArgumentException("E-mail já cadastrado.");
-        requireCanAssignRole(role); validateRole(role); checkProfessionalLimit(tenant, role, request.specialtyCode(), null, false); validateCompensation(request);
+        requireCanAssignRole(role); requireOwnerForClinicalRole(role); validateRole(role); checkProfessionalLimit(tenant, role, request.specialtyCode(), null, false); validateCompensation(request);
         validateTemporaryPassword(request.password());
         AppUser user = new AppUser(); user.setTenantId(tenant); user.setFullName(request.fullName().trim());
         user.setEmail(email); user.setRole(role); user.setSpecialtyCode(blankToNull(request.specialtyCode()));
@@ -175,7 +180,8 @@ public class TeamController {
         boolean passwordChange = request.password() != null && !request.password().isBlank();
         if (!actorIsOwner() && Set.of("CLINIC_OWNER", "CLINIC_ADMIN").contains(user.getRole()) && (passwordChange || !role.equals(user.getRole())))
             throw new org.springframework.security.access.AccessDeniedException("Somente o proprietário pode redefinir a senha ou alterar o perfil de um administrador.");
-        requireCanAssignRole(role); validateRole(role); checkProfessionalLimit(tenant, role, request.specialtyCode(), user.getId(), false); validateCompensation(request);
+        if (passwordChange) requireOwnerForClinicalRole(user.getRole());
+        requireCanAssignRole(role); requireOwnerForClinicalRole(role); validateRole(role); checkProfessionalLimit(tenant, role, request.specialtyCode(), user.getId(), false); validateCompensation(request);
         String email = request.email().trim().toLowerCase(Locale.ROOT);
         if (!email.equalsIgnoreCase(user.getEmail())) {
             if (users.findByEmailIgnoreCase(email).filter(other -> !other.getId().equals(user.getId())).isPresent())
@@ -222,6 +228,7 @@ public class TeamController {
         if (user.getId().equals(TenantAccess.userId()) && Boolean.FALSE.equals(request.get("active")))
             throw new IllegalArgumentException("Você não pode desativar seu próprio acesso.");
         boolean activating=Boolean.TRUE.equals(request.get("active"));
+        if (activating && !user.isActive()) requireOwnerForClinicalRole(user.getRole());
         if (!activating && user.isActive()) {
             Instant now = Instant.now();
             long future = appointments.findAllByTenantIdAndStartsAtGreaterThanEqualAndStartsAtLessThanOrderByStartsAtAsc(tenant, now, now.plus(java.time.Duration.ofDays(3650)))
@@ -388,7 +395,9 @@ public class TeamController {
         result.put("id", user.getId()); result.put("fullName", user.getFullName()); result.put("email", user.getEmail());
         result.put("role", user.getRole()); result.put("specialtyCode", user.getSpecialtyCode() == null ? "" : user.getSpecialtyCode());
         result.put("active", user.isActive()); result.put("employmentType", user.getEmploymentType());
-        result.put("monthlySalary", user.getMonthlySalary()); result.put("hourlyRate", user.getHourlyRate());
+        boolean canPayroll = Set.of("CLINIC_OWNER","CLINIC_ADMIN","SUPER_ADMIN").contains(TenantAccess.principal().role());
+        result.put("monthlySalary", canPayroll ? user.getMonthlySalary() : null);
+        result.put("hourlyRate", canPayroll ? user.getHourlyRate() : null);
         result.put("payrollAbsencePolicy", Optional.ofNullable(user.getPayrollAbsencePolicy()).orElse("INTEGRAL"));
         result.put("cltAbsenceCount", Optional.ofNullable(user.getCltAbsenceCount()).orElse(0));
         result.put("cltAbsenceMonth", user.getCltAbsenceMonth());

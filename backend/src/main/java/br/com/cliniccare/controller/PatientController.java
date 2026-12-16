@@ -40,7 +40,7 @@ public class PatientController {
   portalLinkCodes.findAllByTenantIdAndPatientIdAndUsedAtIsNullAndRevokedAtIsNull(tenant,id).forEach(code->{code.setRevokedAt(Instant.now());portalLinkCodes.save(code);});
   jdbc.update("DELETE FROM patient_provider_links WHERE tenant_id=? AND patient_id=?",tenant,id);consentService.record(tenant,id,"PRIVACY_AND_DATA_PROCESSING","1.0",false,"ANONYMIZATION",TenantAccess.userId(),null);portalMemberships.deleteByTenantIdAndPatientId(tenant,id);if(linkedUserId!=null){scope.activateForUser(tenant,linkedUserId);if(!portalMemberships.existsByUserId(linkedUserId)){users.findById(linkedUserId).ifPresent(u->{u.setActive(false);u.setFullName("Paciente anonimizado");u.setEmail("anonimizado+"+u.getId()+"@anonimizado.local");u.setPatientId(null);u.setPasswordHash(encoder.encode(UUID.randomUUID().toString()));users.save(u);refreshTokens.findAllByUserIdAndRevokedAtIsNull(u.getId()).forEach(token->token.setRevokedAt(Instant.now()));});}}audit.log(tenant,TenantAccess.userId(),"PATIENT_ANONYMIZED","PATIENT",p.getId(),Map.of("policy","LGPD"));return Map.of("mensagem","Dados pessoais anonimizados nesta clínica. O acesso a outros vínculos do mesmo paciente permanece independente.");}
 
- @PreAuthorize("@permissionGuard.allowed(authentication, 'TEAM_WRITE')")
+ @PreAuthorize("@permissionGuard.allowed(authentication, 'TEAM_WRITE') and @permissionGuard.allowed(authentication, 'LGPD_MANAGE')")
  @PostMapping("/{id}/portal-access") @Transactional
  public Map<String,Object> createPortalAccess(@PathVariable UUID id){
   planService.requireFeature("portal","Portal do paciente");

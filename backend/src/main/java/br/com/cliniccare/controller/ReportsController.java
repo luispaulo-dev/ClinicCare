@@ -38,7 +38,7 @@ public class ReportsController {
         this.users = users; this.scope = scope; this.planService = planService;
     }
 
-    @org.springframework.security.access.prepost.PreAuthorize("@permissionGuard.allowed(authentication, 'REPORTS_READ')")
+    @org.springframework.security.access.prepost.PreAuthorize("@permissionGuard.allowed(authentication, 'REPORTS_READ') and @permissionGuard.allowed(authentication, 'FINANCE_READ')")
     @GetMapping("/finance.csv") @Transactional(readOnly = true)
     public ResponseEntity<byte[]> financeCsv(@RequestParam(required = false) LocalDate from,
                                              @RequestParam(required = false) LocalDate to,
@@ -150,7 +150,7 @@ public class ReportsController {
         return csvResponse("folha-pagamento-" + exportPeriod + ".csv", csv.toString());
     }
 
-    @org.springframework.security.access.prepost.PreAuthorize("@permissionGuard.allowed(authentication, 'REPORTS_READ')")
+    @org.springframework.security.access.prepost.PreAuthorize("@permissionGuard.allowed(authentication, 'REPORTS_READ') and @permissionGuard.allowed(authentication, 'FINANCE_READ')")
     @GetMapping("/overview") @Transactional(readOnly = true)
     public Map<String, Object> overview() {
         planService.requireFeature("relatorios", "Relatórios");
