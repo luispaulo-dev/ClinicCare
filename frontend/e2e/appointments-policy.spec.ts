@@ -5,10 +5,9 @@ const OWNER = 'proprietaria@cliniccare.demo'
 const PASSWORD = 'ClinicCare@2026'
 
 test('API integrada rejeita conclusão antecipada e conflito de horário', async ({ page }) => {
-  await loginAs(page, OWNER, PASSWORD)
+  const accessToken = await loginAs(page, OWNER, PASSWORD)
   await expect(page).toHaveURL(/\/app/)
 
-  const accessToken = await page.evaluate(() => localStorage.getItem('cliniccare.access'))
   expect(accessToken).toBeTruthy()
   const headers = { Authorization: `Bearer ${accessToken}` }
 

@@ -1,8 +1,8 @@
 import { createContext, useContext, useEffect, useMemo, useRef, useState, ReactNode } from 'react'
-import api from '../api/client'
+import api, { refreshSession, setAccessToken } from '../api/client'
 
 export type User = { id: string; fullName: string; email: string; role: string; tenantId: string | null; patientId: string | null; employmentType?: string | null; specialtyCode?: string | null }
-type AuthData = { accessToken: string; refreshToken: string; user: User; clinicName: string; mustChangePassword?: boolean }
+type AuthData = { accessToken: string; user: User; clinicName: string; mustChangePassword?: boolean }
 type RegisterResult = { pending: boolean; message: string }
 type AuthContextType = {
   user: User | null; clinicName: string; loading: boolean; mustChangePassword: boolean; clearMustChangePassword: () => void
@@ -17,7 +17,7 @@ function clearStoredAuth() { AUTH_KEYS.forEach(key => localStorage.removeItem(ke
 function readStoredUser(): User | null {
   try {
     const raw = localStorage.getItem('cliniccare.user')
-    if (!raw || !localStorage.getItem('cliniccare.access') || !localStorage.getItem('cliniccare.refresh')) return null
+    if (!raw) return null
     return JSON.parse(raw) as User
   } catch { return null }
 }
@@ -43,6 +43,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     const gen = generation.current
     const expired = () => {
       generation.current += 1
+      setAccessToken(null)
       clearStoredAuth()
       if (active) { setUser(null); setClinicName(''); setFeatures(null); setSoloMode(false); setMustChangePassword(false) }
     }
@@ -63,20 +64,21 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       try {
         const { data } = await api.get<{ instanceId: string }>('/auth/instance')
         if (data?.instanceId) localStorage.setItem('cliniccare.instance', data.instanceId)
-        // Revalida papel/status/clínica no servidor (não confia só no salvo).
-        const me = await api.get<{ userId: string; tenantId: string | null; email: string; role: string; fullName: string; patientId: string | null }>('/auth/me')
+        // Access token vive só em memória: restaura via cookie HttpOnly de refresh.
+        // refreshSession é single-flight: se o interceptor de 401 também pedir
+        // refresh neste instante, os dois esperam a MESMA requisição — dois
+        // refresh concorrentes com o mesmo cookie seriam tratados pelo
+        // backend como reuso de token e revogariam a sessão inteira.
+        const auth = await refreshSession<AuthData>()
         if (!active || generation.current !== gen) return
-        const refreshed: User = {
-          ...stored,
-          id: me.data.userId || stored.id,
-          tenantId: me.data.tenantId ?? stored.tenantId,
-          email: me.data.email || stored.email,
-          role: me.data.role || stored.role,
-          fullName: me.data.fullName || stored.fullName,
-          patientId: me.data.patientId ?? stored.patientId,
-        }
-        localStorage.setItem('cliniccare.user', JSON.stringify(refreshed))
-        setUser(refreshed)
+        setAccessToken(auth.accessToken)
+        localStorage.removeItem('cliniccare.access'); localStorage.removeItem('cliniccare.refresh')
+        localStorage.setItem('cliniccare.user', JSON.stringify(auth.user))
+        localStorage.setItem('cliniccare.clinic', auth.clinicName || 'ClinicCare')
+        if (auth.mustChangePassword) localStorage.setItem('cliniccare.mustChangePassword', 'true')
+        else localStorage.removeItem('cliniccare.mustChangePassword')
+        setMustChangePassword(auth.mustChangePassword === true)
+        setUser(auth.user); setClinicName(auth.clinicName || 'ClinicCare')
       } catch (error) {
         if (!active || generation.current !== gen) return
         if (isTransient(error)) {
@@ -94,6 +96,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   // Features do plano + modo solo, para guardas de rota/menu coerentes.
   useEffect(() => {
+    // Não buscar features/clínica enquanto o bootstrap restaura a sessão: o
+    // access token vive só em memória e ainda é null nesse instante, então a
+    // chamada sairia sem Authorization, tomaria 401 e o interceptor tentaria
+    // um refresh concorrente com o do bootstrap (reuso de cookie = sessão
+    // revogada). Espera o loading terminar, com o token já restaurado.
+    if (loading) return
     if (!user || user.role === 'PATIENT' || user.role === 'SUPER_ADMIN') { setFeatures(null); setSoloMode(false); return }
     let active = true
     api.get<{ features: Record<string, boolean> }>('/platform/features')
@@ -105,12 +113,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         .catch(() => { if (active) setSoloMode(false) })
     } else setSoloMode(false)
     return () => { active = false }
-  }, [user?.id, user?.tenantId, user?.role])
+  }, [loading, user?.id, user?.tenantId, user?.role])
 
   const apply = (data: AuthData) => {
     generation.current += 1
-    localStorage.setItem('cliniccare.access', data.accessToken)
-    localStorage.setItem('cliniccare.refresh', data.refreshToken)
+    setAccessToken(data.accessToken)
+    localStorage.removeItem('cliniccare.access'); localStorage.removeItem('cliniccare.refresh')
     localStorage.setItem('cliniccare.user', JSON.stringify(data.user))
     localStorage.setItem('cliniccare.clinic', data.clinicName || 'ClinicCare')
     if (data.mustChangePassword) localStorage.setItem('cliniccare.mustChangePassword', 'true'); else localStorage.removeItem('cliniccare.mustChangePassword')
@@ -136,8 +144,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }
   const logout = async () => {
     generation.current += 1
-    const refreshToken = localStorage.getItem('cliniccare.refresh')
-    try { await api.post('/auth/logout', { refreshToken }) } catch { /* encerra localmente mesmo offline */ }
+    try { await api.post('/auth/logout', {}) } catch { /* encerra localmente mesmo offline */ }
+    setAccessToken(null)
     clearStoredAuth()
     setUser(null); setClinicName(''); setFeatures(null); setSoloMode(false); setMustChangePassword(false)
   }

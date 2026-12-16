@@ -22,9 +22,13 @@ public class JwtService {
         return generateAccessToken(principal, null);
     }
     public String generateAccessToken(AuthPrincipal principal, Instant passwordChangedAt) {
+        return generateAccessToken(principal, passwordChangedAt, 0L);
+    }
+    public String generateAccessToken(AuthPrincipal principal, Instant passwordChangedAt, long authVersion) {
         Instant now=Instant.now();
         return Jwts.builder().subject(principal.email()).claim("uid", principal.userId().toString())
-            .claim("pwd_at", passwordChangedAt == null ? 0L : passwordChangedAt.getEpochSecond())
+            .claim("pwd_at", passwordChangedAt == null ? 0L : passwordChangedAt.toEpochMilli())
+            .claim("av", authVersion)
             .claim("tid", principal.tenantId()==null?null:principal.tenantId().toString()).claim("role", principal.role())
             .claim("name", principal.fullName()).claim("pid", principal.patientId()==null?null:principal.patientId().toString())
             .issuedAt(Date.from(now)).expiration(Date.from(now.plusSeconds(accessMinutes*60))).signWith(key).compact();

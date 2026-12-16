@@ -192,6 +192,8 @@ public class AuthService {
    refreshTokens.revokeAllActiveByUserId(token.getUserId(),Instant.now());
    throw new ResponseStatusException(HttpStatus.UNAUTHORIZED,"Sessão inválida. Entre novamente.");
   }
+  Instant familyStart=token.getFamilyStartedAt()!=null?token.getFamilyStartedAt():token.getCreatedAt();
+  if(familyStart!=null&&familyStart.plus(Duration.ofDays(30)).isBefore(Instant.now())){refreshTokens.revokeAllActiveByUserId(token.getUserId(),Instant.now());throw new ResponseStatusException(HttpStatus.UNAUTHORIZED,"Sessão expirada. Entre novamente.");}
   if(token.getExpiresAt().isBefore(Instant.now())){refreshTokens.revokeIfActive(token.getId(),Instant.now());throw new ResponseStatusException(HttpStatus.UNAUTHORIZED,"Sessão expirada. Entre novamente.");}
   AppUser user=users.findById(token.getUserId()).orElseThrow(()->new ResponseStatusException(HttpStatus.UNAUTHORIZED,"Usuário não encontrado."));
   if (!user.isActive()) { refreshTokens.revokeIfActive(token.getId(),Instant.now()); throw new ResponseStatusException(HttpStatus.UNAUTHORIZED,"Esta conta está desativada. Entre em contato com a clínica."); }
@@ -206,11 +208,11 @@ public class AuthService {
    scope.activateForUser(tenantId,user.getId());
    if(!memberships.existsByTenantIdAndUserIdAndPatientId(tenantId,user.getId(),patientId))throw new ResponseStatusException(HttpStatus.UNAUTHORIZED,"O vínculo com esta clínica não está mais ativo.");
    Tenant tenant=activeTenant(tenantId);ensureTenantSubscription(tenantId);
-   return issue(user,tenant.getName(),tenantId,patientId);
+   return issue(user,tenant.getName(),tenantId,patientId,familyStart);
   }
   String clinic="ClinicCare";
   if(user.getTenantId()!=null){Tenant tenant=activeTenant(user.getTenantId());ensureTenantSubscription(user.getTenantId());scope.activate(user.getTenantId());clinic=tenant.getName();}
-  return issue(user,clinic);
+  return issue(user,clinic,user.getTenantId(),user.getPatientId(),familyStart);
  }
  @Transactional public AuthResponse switchPortalClinic(UUID userId, UUID tenantId){
   AppUser user=users.findById(userId).filter(u->u.isActive()&&"PATIENT".equals(u.getRole())).orElseThrow(()->new ResponseStatusException(HttpStatus.FORBIDDEN,"Somente pacientes podem alternar a clínica do portal."));
@@ -219,7 +221,7 @@ public class AuthService {
   Tenant tenant=activeTenant(tenantId);
   ensureTenantSubscription(tenantId);
   if(!tenantPlanService.hasFeatureForTenant(tenantId,"portal"))throw new ResponseStatusException(HttpStatus.FORBIDDEN,"O portal do paciente não está habilitado nesta clínica.");
-  refreshTokens.revokeAllActiveByUserId(userId,Instant.now());
+  refreshTokens.revokeAllActiveByUserId(userId,Instant.now());user.bumpAuthVersion();users.save(user);
   return issue(user,tenant.getName(),tenantId,membership.getPatientId());
  }
  private PatientPortalMembership defaultMembership(AppUser user){
@@ -246,14 +248,18 @@ public class AuthService {
   Subscription subscription=subscriptions.findFirstByTenantIdOrderByCreatedAtDesc(tenantId).orElse(null);
   if(subscription!=null&&"CANCELED".equals(subscription.getStatus()))throw new ResponseStatusException(HttpStatus.FORBIDDEN,"A assinatura desta clínica foi cancelada.");
  }
- @Transactional public void logout(String raw){if(raw==null||raw.isBlank())return;refreshTokens.findByTokenHashAndRevokedAtIsNull(hash(raw)).ifPresent(t->refreshTokens.revokeIfActive(t.getId(),Instant.now()));}
+ @Transactional public void logout(String raw){if(raw==null||raw.isBlank())return;refreshTokens.findByTokenHashAndRevokedAtIsNull(hash(raw)).ifPresent(t->{refreshTokens.revokeIfActive(t.getId(),Instant.now());users.findById(t.getUserId()).ifPresent(u->{u.bumpAuthVersion();users.save(u);});});}
 
- @Transactional public void changePassword(UUID userId,String currentPassword,String newPassword){validatePasswordPolicy(newPassword);AppUser user=users.findById(userId).orElseThrow(()->new NoSuchElementException("Usuário não encontrado."));if(currentPassword==null||!encoder.matches(currentPassword,user.getPasswordHash()))throw new IllegalArgumentException("Senha atual incorreta.");user.setPasswordHash(encoder.encode(newPassword));user.setMustChangePassword(false);user.setPasswordChangedAt(Instant.now());users.saveAndFlush(user);refreshTokens.revokeAllActiveByUserId(userId,Instant.now());}
- private AuthResponse issue(AppUser user,String clinic){return issue(user,clinic,user.getTenantId(),user.getPatientId());}
- private AuthResponse issue(AppUser user,String clinic,UUID contextTenantId,UUID contextPatientId){
+ @Transactional public void changePassword(UUID userId,String currentPassword,String newPassword){validatePasswordPolicy(newPassword);AppUser user=users.findById(userId).orElseThrow(()->new NoSuchElementException("Usuário não encontrado."));if(currentPassword==null||!encoder.matches(currentPassword,user.getPasswordHash()))throw new IllegalArgumentException("Senha atual incorreta.");user.setPasswordHash(encoder.encode(newPassword));user.setMustChangePassword(false);user.setPasswordChangedAt(Instant.now());user.bumpAuthVersion();users.saveAndFlush(user);refreshTokens.revokeAllActiveByUserId(userId,Instant.now());}
+ private AuthResponse issue(AppUser user,String clinic){return issue(user,clinic,user.getTenantId(),user.getPatientId(),Instant.now());}
+ private AuthResponse issue(AppUser user,String clinic,UUID t,UUID p){return issue(user,clinic,t,p,Instant.now());}
+ private AuthResponse issue(AppUser user,String clinic,UUID contextTenantId,UUID contextPatientId,Instant familyStart){
   AuthPrincipal principal=new AuthPrincipal(user.getId(),contextTenantId,user.getEmail(),user.getRole(),user.getFullName(),contextPatientId);
-  String raw=Base64.getUrlEncoder().withoutPadding().encodeToString(randomBytes(48)); RefreshToken token=new RefreshToken();token.setUserId(user.getId());token.setTenantId(contextTenantId);token.setPatientId(contextPatientId);token.setTokenHash(hash(raw));token.setExpiresAt(Instant.now().plus(Duration.ofDays(refreshDays)));refreshTokens.save(token);
-  return new AuthResponse(jwt.generateAccessToken(principal,user.getPasswordChangedAt()),raw,new UserView(user.getId().toString(),user.getFullName(),user.getEmail(),user.getRole(),contextTenantId==null?null:contextTenantId.toString(),contextPatientId==null?null:contextPatientId.toString(),user.getEmploymentType()),clinic,user.isMustChangePassword());
+  String raw=Base64.getUrlEncoder().withoutPadding().encodeToString(randomBytes(48)); RefreshToken token=new RefreshToken();token.setUserId(user.getId());token.setTenantId(contextTenantId);token.setPatientId(contextPatientId);token.setTokenHash(hash(raw));Instant absoluteCap=(familyStart==null?Instant.now():familyStart).plus(Duration.ofDays(30));
+  Instant sliding=Instant.now().plus(Duration.ofDays(refreshDays));
+  token.setFamilyStartedAt(familyStart==null?Instant.now():familyStart);
+  token.setExpiresAt(sliding.isBefore(absoluteCap)?sliding:absoluteCap);refreshTokens.save(token);
+  return new AuthResponse(jwt.generateAccessToken(principal,user.getPasswordChangedAt(),user.getAuthVersion()),raw,new UserView(user.getId().toString(),user.getFullName(),user.getEmail(),user.getRole(),contextTenantId==null?null:contextTenantId.toString(),contextPatientId==null?null:contextPatientId.toString(),user.getEmploymentType()),clinic,user.isMustChangePassword());
  }
  private String dummyHash(){String h=dummyPasswordHash;if(h==null){h=encoder.encode("cliniccare-dummy-password-for-timing");dummyPasswordHash=h;}return h;}
  private byte[] randomBytes(int n){byte[] b=new byte[n];new SecureRandom().nextBytes(b);return b;}

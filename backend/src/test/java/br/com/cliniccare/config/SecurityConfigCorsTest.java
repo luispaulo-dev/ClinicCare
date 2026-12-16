@@ -19,13 +19,15 @@ class SecurityConfigCorsTest {
     }
 
     @Test
-    void restringeMetodosECabecalhosEnaoHabilitaCredenciais() {
+    void restringeMetodosECabecalhosEHabilitaCredenciaisSomenteParaOrigemConfigurada() {
         CorsConfiguration config = resolve(new SecurityConfig().corsConfigurationSource("http://localhost:5174"), "http://localhost:5174");
         assertTrue(config.getAllowedMethods().contains("GET"));
         assertTrue(config.getAllowedMethods().contains("POST"));
         assertTrue(config.getAllowedMethods().contains("DELETE"));
         assertTrue(config.getAllowedHeaders().contains("Authorization"));
-        assertFalse(config.getAllowCredentials());
+        // Cookie HttpOnly de refresh exige credenciais, mas só para a origem configurada.
+        assertTrue(config.getAllowCredentials());
+        assertTrue(config.getAllowedHeaders().contains("X-ClinicCare-Client"));
     }
 
     private CorsConfiguration resolve(CorsConfigurationSource source, String origin) {

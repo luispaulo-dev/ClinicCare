@@ -31,9 +31,12 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
                     .orElseThrow(() -> new org.springframework.security.authentication.BadCredentialsException("Conta desativada ou alterada."));
                 if (current.getPasswordChangedAt() != null) {
                     Number pwdAt = claims.get("pwd_at", Number.class);
-                    if (pwdAt == null || pwdAt.longValue() < current.getPasswordChangedAt().getEpochSecond())
+                    if (pwdAt == null || pwdAt.longValue() < current.getPasswordChangedAt().toEpochMilli())
                         throw new org.springframework.security.authentication.BadCredentialsException("Senha alterada. Entre novamente.");
                 }
+                Number av = claims.get("av", Number.class);
+                if (av == null || av.longValue() != current.getAuthVersion())
+                    throw new org.springframework.security.authentication.BadCredentialsException("Sessão revogada. Entre novamente.");
                 if ("PATIENT".equals(principal.role())) {
                     if (!patientMemberships.isLinked(principal.userId(), principal.tenantId(), principal.patientId()))
                         throw new org.springframework.security.authentication.BadCredentialsException("Vínculo do paciente com a clínica não encontrado.");

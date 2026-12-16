@@ -1,18 +1,19 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import api from '../api/client'
+import api, { refreshSession } from '../api/client'
 import { AuthProvider, useAuth, type User } from './AuthContext'
 
-vi.mock('../api/client', () => ({ default: { get: vi.fn(), post: vi.fn() } }))
+vi.mock('../api/client', () => ({ default: { get: vi.fn(), post: vi.fn() }, setAccessToken: vi.fn(), refreshSession: vi.fn() }))
 
 const getMock = vi.mocked(api.get)
 const postMock = vi.mocked(api.post)
+const refreshMock = vi.mocked(refreshSession)
 const user: User = {
   id: 'user-1', fullName: 'Maria Teste', email: 'maria@example.test', role: 'CLINIC_OWNER',
   tenantId: 'tenant-1', patientId: null,
 }
 const authData = {
-  accessToken: 'access-new', refreshToken: 'refresh-new', user, clinicName: 'Clínica Teste',
+  accessToken: 'access-new', user, clinicName: 'Clínica Teste',
 }
 
 function Probe() {
@@ -37,10 +38,9 @@ function mount() {
 
 function seedSession() {
   localStorage.setItem('cliniccare.instance', 'instance-1')
-  localStorage.setItem('cliniccare.access', 'access-old')
-  localStorage.setItem('cliniccare.refresh', 'refresh-old')
   localStorage.setItem('cliniccare.user', JSON.stringify(user))
   localStorage.setItem('cliniccare.clinic', 'Clínica Antiga')
+  refreshMock.mockResolvedValue({ ...authData, clinicName: 'Clínica Antiga' } as never)
 }
 
 beforeEach(() => {
@@ -75,18 +75,17 @@ describe('AuthProvider — ciclo de sessão', () => {
     mount()
     await waitFor(() => expect(screen.getByTestId('loading')).toHaveTextContent('false'))
     expect(screen.getByTestId('user')).toHaveTextContent(user.email)
-    expect(localStorage.getItem('cliniccare.access')).toBe('access-old')
+    expect(localStorage.getItem('cliniccare.access')).toBeNull()
     expect(localStorage.getItem('cliniccare.instance')).toBe('instance-2')
   })
 
-  it('não apaga tokens em falha transitória de bootstrap', async () => {
+  it('não apaga sessão em falha transitória de bootstrap', async () => {
     seedSession()
     getMock.mockRejectedValue(new Error('API indisponível'))
     mount()
     await waitFor(() => expect(screen.getByTestId('loading')).toHaveTextContent('false'))
     expect(screen.getByTestId('user')).toHaveTextContent(user.email)
-    expect(localStorage.getItem('cliniccare.access')).toBe('access-old')
-    expect(localStorage.getItem('cliniccare.refresh')).toBe('refresh-old')
+    expect(localStorage.getItem('cliniccare.user')).not.toBeNull()
   })
 
   it('não tenta restaurar sessão incompleta', async () => {
@@ -103,15 +102,15 @@ describe('AuthProvider — ciclo de sessão', () => {
     expect(() => render(<InvalidProbe />)).toThrow('useAuth deve ser usado dentro de AuthProvider')
   })
 
-  it('faz login e persiste tokens, usuário e clínica', async () => {
+  it('faz login e persiste usuário e clínica (tokens fora do localStorage)', async () => {
     postMock.mockResolvedValue({ data: authData } as never)
     mount()
     await waitFor(() => expect(screen.getByTestId('loading')).toHaveTextContent('false'))
     fireEvent.click(screen.getByRole('button', { name: 'login' }))
     await waitFor(() => expect(screen.getByTestId('user')).toHaveTextContent(user.email))
     expect(postMock).toHaveBeenCalledWith('/auth/login', { email: 'maria@example.test', password: 'senha' })
-    expect(localStorage.getItem('cliniccare.access')).toBe('access-new')
-    expect(localStorage.getItem('cliniccare.refresh')).toBe('refresh-new')
+    expect(localStorage.getItem('cliniccare.access')).toBeNull()
+    expect(localStorage.getItem('cliniccare.refresh')).toBeNull()
     expect(JSON.parse(localStorage.getItem('cliniccare.user')!)).toEqual(user)
     expect(screen.getByTestId('clinic')).toHaveTextContent('Clínica Teste')
   })
@@ -132,7 +131,7 @@ describe('AuthProvider — ciclo de sessão', () => {
     await waitFor(() => expect(screen.getByTestId('loading')).toHaveTextContent('false'))
     fireEvent.click(screen.getByRole('button', { name: 'register' }))
     await waitFor(() => expect(screen.getByTestId('user')).toHaveTextContent(user.email))
-    expect(localStorage.getItem('cliniccare.access')).toBe('access-new')
+    expect(localStorage.getItem('cliniccare.access')).toBeNull()
   })
 
   it('encerra sessão local mesmo quando a API de logout falha', async () => {
@@ -163,5 +162,25 @@ describe('AuthProvider — ciclo de sessão', () => {
     fireEvent.click(screen.getByRole('button', { name: 'switch' }))
     await waitFor(() => expect(screen.getByTestId('clinic')).toHaveTextContent('Clínica Nova'))
     expect(postMock).toHaveBeenCalledWith('/portal/clinics/tenant%20%2F%202/switch')
+  })
+  it('não busca features/clínica antes de o bootstrap restaurar o access token', async () => {
+    // Regressão: após reload, o user otimista disparava /platform/features e
+    // /clinic com access token ainda null (só em memória). O 401 fazia o
+    // interceptor pedir refresh concorrente com o do bootstrap; o backend
+    // tratava o segundo como reuso de cookie e revogava a sessão inteira.
+    seedSession()
+    let resolveRefresh!: (value: unknown) => void
+    refreshMock.mockImplementation(() => new Promise(resolve => { resolveRefresh = resolve }) as never)
+    mount()
+    await waitFor(() => expect(screen.getByTestId('user')).toHaveTextContent(user.email))
+    expect(getMock).not.toHaveBeenCalledWith('/platform/features')
+    expect(getMock).not.toHaveBeenCalledWith('/clinic')
+    expect(screen.getByTestId('loading')).toHaveTextContent('true')
+    await act(async () => { resolveRefresh({ ...authData, clinicName: 'Clínica Antiga' }) })
+    await waitFor(() => expect(screen.getByTestId('loading')).toHaveTextContent('false'))
+    await waitFor(() => expect(getMock).toHaveBeenCalledWith('/platform/features'))
+    expect(getMock).toHaveBeenCalledWith('/clinic')
+    expect(refreshMock).toHaveBeenCalledTimes(1)
+    expect(screen.getByTestId('user')).toHaveTextContent(user.email)
   })
 })

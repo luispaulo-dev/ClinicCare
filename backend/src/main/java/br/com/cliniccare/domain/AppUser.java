@@ -31,6 +31,9 @@ public class AppUser {
  @Column(name="must_change_password", nullable=false) private boolean mustChangePassword=false;
  @Column(name="last_login_at") private Instant lastLoginAt;
  @Column(name="password_changed_at") private Instant passwordChangedAt;
+ @Column(name="auth_version", nullable=false) private long authVersion=0;
+ public long getAuthVersion(){return authVersion;} public void setAuthVersion(long v){authVersion=v;}
+ public void bumpAuthVersion(){authVersion++;}
  @Column(name="profile_photo_path") private String profilePhotoPath;
  @Column(name="profile_photo_content_type") private String profilePhotoContentType;
  @Column(name="created_at") private Instant createdAt=Instant.now();

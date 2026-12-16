@@ -40,7 +40,7 @@ public class SecurityConfig {
   // Somente a origem configurada por ambiente; sem localhost fixo em produção.
   // (Swagger/OpenAPI só respondem se SPRINGDOC_ENABLED=true; padrão desligado.)
   CorsConfiguration cfg=new CorsConfiguration(); cfg.setAllowedOrigins(List.of(frontendUrl.trim()));
-  cfg.setAllowedMethods(List.of("GET","POST","PUT","PATCH","DELETE","OPTIONS")); cfg.setAllowedHeaders(List.of("Authorization","Content-Type","Accept")); cfg.setAllowCredentials(false);
+  cfg.setAllowedMethods(List.of("GET","POST","PUT","PATCH","DELETE","OPTIONS")); cfg.setAllowedHeaders(List.of("Authorization","Content-Type","Accept","X-ClinicCare-Client")); cfg.setAllowCredentials(true); // cookie HttpOnly de refresh exige credenciais, só na origem configurada
   UrlBasedCorsConfigurationSource source=new UrlBasedCorsConfigurationSource(); source.registerCorsConfiguration("/**",cfg); return source;
  }
 }
