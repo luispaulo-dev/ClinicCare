@@ -5,6 +5,7 @@ import java.util.UUID;
 import org.hibernate.annotations.JdbcTypeCode; import org.hibernate.type.SqlTypes; import com.fasterxml.jackson.databind.JsonNode;
 @Entity @Table(name="clinical_records")
 public class ClinicalRecord extends BaseTenantEntity {
+ @Version @Column(nullable=false) private Long version; public Long getVersion(){return version;}
  @Column(name="patient_id",nullable=false) private UUID patientId; @Column(name="appointment_id") private UUID appointmentId; @Column(name="author_id",nullable=false) private UUID authorId;
  @Column(name="specialty_code") private String specialtyCode; @Column(name="template_code") private String templateCode; @Column(nullable=false) private String title;
  @JdbcTypeCode(SqlTypes.JSON) @Column(columnDefinition="jsonb",nullable=false) private JsonNode content;

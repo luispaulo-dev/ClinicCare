@@ -28,6 +28,15 @@ import java.util.NoSuchElementException;
 public class ApiExceptionHandler {
     private static final Logger log = LoggerFactory.getLogger(ApiExceptionHandler.class);
 
+    @ExceptionHandler({org.springframework.orm.ObjectOptimisticLockingFailureException.class,
+            jakarta.persistence.OptimisticLockException.class})
+    ResponseEntity<?> conflict(Exception ex) {
+        Map<String,Object> body = new LinkedHashMap<>();
+        body.put("erro", "Registro alterado simultaneamente. Recarregue e tente novamente.");
+        body.put("correlationId", UUID.randomUUID().toString());
+        return ResponseEntity.status(409).body(body);
+    }
+
     @ExceptionHandler(IllegalArgumentException.class)
     ResponseEntity<?> badRequest(IllegalArgumentException ex) {
         return ResponseEntity.badRequest().body(body(safe(ex.getMessage(), "Dados inválidos.")));

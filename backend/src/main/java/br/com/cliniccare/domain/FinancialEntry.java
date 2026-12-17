@@ -3,6 +3,7 @@ import jakarta.persistence.*;
 import java.math.BigDecimal; import java.time.LocalDate; import java.util.UUID;
 @Entity @Table(name="financial_entries")
 public class FinancialEntry extends BaseTenantEntity {
+ @Version @Column(nullable=false) private Long version; public Long getVersion(){return version;}
  @Column(name="entry_type",nullable=false) private String entryType; @Column(nullable=false) private String description; private String category;
  @Column(nullable=false) private BigDecimal amount; @Column(name="due_date",nullable=false) private LocalDate dueDate; @Column(name="paid_at") private LocalDate paidAt;
  @Column(nullable=false) private String status="PENDING"; @Column(name="patient_id") private UUID patientId; @Column(name="cost_center_id") private UUID costCenterId; @Column(name="employee_id") private UUID employeeId;
