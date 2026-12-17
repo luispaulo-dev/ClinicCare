@@ -28,10 +28,18 @@ public class AuthService {
  private volatile String dummyPasswordHash;
 
  /** Limpeza periódica: janelas expiradas não acumulam em memória (anti-DoS). */
+ private static final int MAX_ATTEMPT_WINDOWS = 10_000;
  private void cleanupExpiredWindows(long now){
   if(attemptsSinceCleanup.incrementAndGet() < 100 && attemptWindows.size() < 1000) return;
   attemptsSinceCleanup.set(0);
-  attemptWindows.entrySet().removeIf(e -> e.getValue().blockedUntil <= now && now - e.getValue().startedAt > 60 * 60 * 1000L);
+  attemptWindows.entrySet().removeIf(e -> e.getValue().blockedUntil <= now && now - e.getValue().startedAt > LOGIN_WINDOW_MILLIS);
+  // Teto rígido: as chaves são controladas por quem ataca (e-mail/IP forjado).
+  if (attemptWindows.size() >= MAX_ATTEMPT_WINDOWS) {
+   attemptWindows.entrySet().stream()
+    .sorted(java.util.Comparator.comparingLong(e -> e.getValue().startedAt))
+    .limit(attemptWindows.size() - MAX_ATTEMPT_WINDOWS + 1000)
+    .forEach(e -> attemptWindows.remove(e.getKey(), e.getValue()));
+  }
  }
  /** Bloqueia se a chave já estourou o limite na janela. Chave deve vir hasheada/sem PII. */
  public void assertNotRateLimited(String scope,String key,int maxAttempts,long windowMillis){
@@ -51,6 +59,11 @@ public class AuthService {
   }
  }
  public void clearAttempts(String scope,String key){attemptWindows.remove(scope+"|"+key);}
+ /** Devolve uma reserva da janela (ex.: login com senha certa na janela do IP). */
+ public void releaseAttempt(String scope,String key){
+  AttemptWindow w=attemptWindows.get(scope+"|"+key);
+  if(w!=null) synchronized(w){ if(w.failures>0) w.failures--; }
+ }
  static void validatePasswordPolicy(String password){
   if(password==null||password.length()<12) throw new IllegalArgumentException("A senha deve possuir ao menos 12 caracteres.");
   if(password.getBytes(StandardCharsets.UTF_8).length>72) throw new IllegalArgumentException("A senha deve possuir no máximo 72 bytes.");
@@ -162,16 +175,21 @@ public class AuthService {
  @Transactional public AuthResponse login(LoginRequest req, String remoteAddress){
   String normalizedEmail=req.email().trim().toLowerCase(Locale.ROOT);
   String rateKey=hash(Objects.toString(remoteAddress,"unknown")+"|"+normalizedEmail);
-  assertNotRateLimited("login",rateKey,LOGIN_MAX_FAILURES,LOGIN_WINDOW_MILLIS);
+  // Reserva antes do BCrypt, sem corrida: limites por IP+e-mail, conta e IP.
+  recordAttempt("login",rateKey,LOGIN_MAX_FAILURES,LOGIN_WINDOW_MILLIS);
+  recordAttempt("login-acct",hash(normalizedEmail),20,LOGIN_WINDOW_MILLIS);
+  recordAttempt("login-ip",hash(Objects.toString(remoteAddress,"unknown")),50,LOGIN_WINDOW_MILLIS);
   AppUser user=users.findByEmailIgnoreCase(normalizedEmail).orElse(null);
   // BCrypt dummy para usuário inexistente: reduz enumeração por timing.
   String hashToCheck=user!=null?user.getPasswordHash():dummyHash();
   boolean passwordOk=req.password()!=null && encoder.matches(req.password(),hashToCheck);
   if(user==null || !user.isActive() || !passwordOk){
-   recordAttempt("login",rateKey,LOGIN_MAX_FAILURES,LOGIN_WINDOW_MILLIS);
    throw new ResponseStatusException(HttpStatus.UNAUTHORIZED,"E-mail ou senha inválidos.");
   }
-  clearAttempts("login",rateKey);
+  clearAttempts("login",rateKey); clearAttempts("login-acct",hash(normalizedEmail));
+  // Senha certa devolve a reserva do IP: login legítimo não acumula igual a
+  // falha, senão clínica atrás de NAT bate no teto sem errar senha nenhuma.
+  releaseAttempt("login-ip",hash(Objects.toString(remoteAddress,"unknown")));
   user.setLastLoginAt(Instant.now());
   if("PATIENT".equals(user.getRole())){
    PatientPortalMembership membership=defaultMembership(user);
@@ -250,7 +268,7 @@ public class AuthService {
  }
  @Transactional public void logout(String raw){if(raw==null||raw.isBlank())return;refreshTokens.findByTokenHashAndRevokedAtIsNull(hash(raw)).ifPresent(t->{refreshTokens.revokeIfActive(t.getId(),Instant.now());users.findById(t.getUserId()).ifPresent(u->{u.bumpAuthVersion();users.save(u);});});}
 
- @Transactional public void changePassword(UUID userId,String currentPassword,String newPassword){validatePasswordPolicy(newPassword);AppUser user=users.findById(userId).orElseThrow(()->new NoSuchElementException("Usuário não encontrado."));if(currentPassword==null||!encoder.matches(currentPassword,user.getPasswordHash()))throw new IllegalArgumentException("Senha atual incorreta.");user.setPasswordHash(encoder.encode(newPassword));user.setMustChangePassword(false);user.setPasswordChangedAt(Instant.now());user.bumpAuthVersion();users.saveAndFlush(user);refreshTokens.revokeAllActiveByUserId(userId,Instant.now());}
+ @Transactional public void changePassword(UUID userId,String currentPassword,String newPassword){recordAttempt("change-password",hash(userId.toString()),5,LOGIN_WINDOW_MILLIS);validatePasswordPolicy(newPassword);AppUser user=users.findById(userId).orElseThrow(()->new NoSuchElementException("Usuário não encontrado."));if(currentPassword==null||!encoder.matches(currentPassword,user.getPasswordHash()))throw new IllegalArgumentException("Senha atual incorreta.");user.setPasswordHash(encoder.encode(newPassword));user.setMustChangePassword(false);user.setPasswordChangedAt(Instant.now());user.bumpAuthVersion();users.saveAndFlush(user);refreshTokens.revokeAllActiveByUserId(userId,Instant.now());clearAttempts("change-password",hash(userId.toString()));}
  private AuthResponse issue(AppUser user,String clinic){return issue(user,clinic,user.getTenantId(),user.getPatientId(),Instant.now());}
  private AuthResponse issue(AppUser user,String clinic,UUID t,UUID p){return issue(user,clinic,t,p,Instant.now());}
  private AuthResponse issue(AppUser user,String clinic,UUID contextTenantId,UUID contextPatientId,Instant familyStart){

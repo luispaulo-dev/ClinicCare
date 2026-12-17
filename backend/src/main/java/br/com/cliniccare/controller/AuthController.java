@@ -13,8 +13,11 @@ public class AuthController {
   RegisterResponse result=service.register(req);
   return new RegisterResponse(result.status(),result.message(),RefreshCookie.set(request,response,result.auth()));
  }
- @PostMapping("/login") public AuthResponse login(@Valid @RequestBody LoginRequest req,HttpServletRequest request,HttpServletResponse response){// Não confiar em X-Real-IP/X-Forwarded-For sem proxy confiável configurado: o cliente poderia rotacionar o header e zerar o rate limit.
-  return RefreshCookie.set(request,response,service.login(req,request.getRemoteAddr()));}
+ @PostMapping("/login") public AuthResponse login(@Valid @RequestBody LoginRequest req,HttpServletRequest request,HttpServletResponse response){
+  // IP vem de getRemoteAddr(); atrás do nginx, o RemoteIpValve só confia em
+  // X-Forwarded-For de proxy interno e o nginx sobrescreve o header com o IP real.
+  return RefreshCookie.set(request,response,service.login(req,request.getRemoteAddr()));
+ }
  @PostMapping("/refresh") public AuthResponse refresh(@RequestBody(required=false) RefreshRequest req,HttpServletRequest request,HttpServletResponse response){
   String cookie=RefreshCookie.read(request);
   String raw=cookie!=null&&!cookie.isBlank()?cookie:(req==null?null:req.refreshToken());
