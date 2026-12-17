@@ -44,6 +44,13 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
                     || !java.util.Objects.equals(current.getPatientId(),principal.patientId())) {
                     throw new org.springframework.security.authentication.BadCredentialsException("Conta desativada ou alterada.");
                 }
+                // Senha temporária: até trocar, só perfil próprio, me, logout e a troca.
+                if (current.isMustChangePassword()) {
+                    String path = request.getRequestURI();
+                    boolean allowed = path.equals("/api/auth/change-password") || path.equals("/api/auth/me")
+                        || path.equals("/api/auth/logout") || path.startsWith("/api/profile");
+                    if (!allowed) throw new org.springframework.security.authentication.BadCredentialsException("Troca de senha obrigatória.");
+                }
                 if(principal.tenantId()!=null && tenants.findById(principal.tenantId()).filter(t -> "ACTIVE".equals(t.getStatus())).isEmpty())
                     throw new org.springframework.security.authentication.BadCredentialsException("Clínica suspensa.");
                 var auth=new UsernamePasswordAuthenticationToken(principal,null,List.of(new SimpleGrantedAuthority("ROLE_"+principal.role())));
