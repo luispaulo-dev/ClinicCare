@@ -10,7 +10,7 @@ public class AuthController {
  @GetMapping("/clinics") public java.util.List<PublicClinic> clinics(){return service.publicClinics();}
  @GetMapping("/invitations/{token}") public InvitationPreview invitation(@PathVariable String token){return service.previewInvitation(token);}
  @PostMapping("/register") public RegisterResponse register(@Valid @RequestBody RegisterRequest req,HttpServletRequest request,HttpServletResponse response){
-  RegisterResponse result=service.register(req);
+  RegisterResponse result=service.register(req,request.getRemoteAddr());
   return new RegisterResponse(result.status(),result.message(),RefreshCookie.set(request,response,result.auth()));
  }
  @PostMapping("/login") public AuthResponse login(@Valid @RequestBody LoginRequest req,HttpServletRequest request,HttpServletResponse response){

@@ -12,8 +12,9 @@ class AuthServicePasswordPolicyTest {
     }
 
     @Test void limitaA72BytesParaNaoTruncarNoBcrypt() {
-        assertDoesNotThrow(() -> AuthService.validatePasswordPolicy("a".repeat(72)));
-        assertThrows(IllegalArgumentException.class, () -> AuthService.validatePasswordPolicy("a".repeat(73)));
+        assertDoesNotThrow(() -> AuthService.validatePasswordPolicy("SenhaForte#2026".repeat(4) + "abcdefghijkl")); // 72 bytes
+        assertThrows(IllegalArgumentException.class, () -> AuthService.validatePasswordPolicy("SenhaForte#2026".repeat(4) + "abcdefghijklm")); // 73 bytes
+        assertThrows(IllegalArgumentException.class, () -> AuthService.validatePasswordPolicy("123456789012"));
         // Caracteres multibyte contam em bytes, não em chars.
         assertThrows(IllegalArgumentException.class, () -> AuthService.validatePasswordPolicy("ç".repeat(40)));
     }

@@ -64,19 +64,27 @@ public class AuthService {
   AttemptWindow w=attemptWindows.get(scope+"|"+key);
   if(w!=null) synchronized(w){ if(w.failures>0) w.failures--; }
  }
+ private static final java.util.Set<String> COMMON_PASSWORDS = java.util.Set.of(
+  "123456789012","123456789123","1234567890ab","password1234","senha1234567","qwerty123456",
+  "111111111111","000000000000","abc123456789","cliniccare123","admin1234567","letmein12345");
  static void validatePasswordPolicy(String password){
   if(password==null||password.length()<12) throw new IllegalArgumentException("A senha deve possuir ao menos 12 caracteres.");
   if(password.getBytes(StandardCharsets.UTF_8).length>72) throw new IllegalArgumentException("A senha deve possuir no máximo 72 bytes.");
+  String lower=password.toLowerCase(Locale.ROOT);
+  if(COMMON_PASSWORDS.contains(lower)||lower.chars().distinct().count()<=3)
+   throw new IllegalArgumentException("Escolha uma senha menos previsível (evite sequências e repetições).");
  }
  private final TenantRepository tenants; private final AppUserRepository users; private final PlanRepository plans; private final SubscriptionRepository subscriptions;
  private final RefreshTokenRepository refreshTokens; private final PatientRepository patients; private final PatientPortalMembershipRepository memberships; private final TeamInvitationRepository invitations; private final TenantPlanService tenantPlanService; private final PatientPortalLinkCodeRepository portalLinkCodes; private final String frontendUrl; private final br.com.cliniccare.service.ConsentService consentService; private final PasswordEncoder encoder; private final JwtService jwt; private final TenantScope scope; private final long refreshDays;
  public AuthService(TenantRepository tenants,AppUserRepository users,PlanRepository plans,SubscriptionRepository subscriptions,RefreshTokenRepository refreshTokens,PatientRepository patients,br.com.cliniccare.service.ConsentService consentService,PatientPortalMembershipRepository memberships,TeamInvitationRepository invitations,TenantPlanService tenantPlanService,PatientPortalLinkCodeRepository portalLinkCodes,PasswordEncoder encoder,JwtService jwt,TenantScope scope,@Value("${app.jwt.refresh-token-days}") long refreshDays,@Value("${app.frontend-url}") String frontendUrl){
   this.tenants=tenants;this.users=users;this.plans=plans;this.subscriptions=subscriptions;this.refreshTokens=refreshTokens;this.patients=patients;this.consentService=consentService;this.memberships=memberships;this.invitations=invitations;this.tenantPlanService=tenantPlanService;this.portalLinkCodes=portalLinkCodes;this.encoder=encoder;this.jwt=jwt;this.scope=scope;this.refreshDays=refreshDays;this.frontendUrl=frontendUrl;
  }
- @Transactional public RegisterResponse register(RegisterRequest req){
+ @Transactional public RegisterResponse register(RegisterRequest req){ return register(req,"unknown"); }
+ @Transactional public RegisterResponse register(RegisterRequest req,String remoteAddress){
   String email=req.email().trim().toLowerCase(Locale.ROOT);
   validatePasswordPolicy(req.password());
   recordAttempt("register",hash(email),10,60*60*1000L);
+  recordAttempt("register-ip",hash(Objects.toString(remoteAddress,"unknown")),10,60*60*1000L);
   if(users.findByEmailIgnoreCase(email).isPresent()) throw new IllegalArgumentException("Não foi possível concluir o cadastro com os dados informados. Verifique os dados, tente outro e-mail ou entre com sua conta.");
   String accountType=req.accountType()==null||req.accountType().isBlank()?"OWNER":req.accountType().trim().toUpperCase(Locale.ROOT);
   if("OWNER".equals(accountType)||"SOLO".equals(accountType)){
