@@ -53,6 +53,7 @@ public class PlatformController {
  @org.springframework.security.access.prepost.PreAuthorize("hasRole('CLINIC_OWNER')")
  @PostMapping("/subscription/cancel") @Transactional public Map<String,String> cancel(){
   UUID tenant=TenantAccess.tenantId();scope.activate(tenant);Subscription s=subscriptions.findFirstByTenantIdOrderByCreatedAtDesc(tenant).orElseThrow();
+  if(!Set.of("TRIAL","ACTIVE","PAST_DUE").contains(s.getStatus()))throw new IllegalArgumentException("Assinatura não cancelável neste estado.");
   s.setStatus("CANCEL_REQUESTED");s.setCanceledAt(Instant.now());return Map.of("status",s.getStatus(),"mensagem","Cancelamento solicitado. O acesso permanece disponível até o fim do período contratado.");
  }
 }

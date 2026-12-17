@@ -43,6 +43,12 @@ class TenantPlanServiceTest {
             subscription("CANCEL_REQUESTED", TODAY.minusDays(30), null), TODAY));
     }
 
+    @Test void semDataDeVencimentoBloqueiaFailClosed() {
+        assertFalse(TenantPlanService.subscriptionAllowsFeatures(subscription("ACTIVE", null, null), TODAY));
+        assertFalse(TenantPlanService.subscriptionAllowsFeatures(subscription("TRIAL", null, null), TODAY));
+        assertFalse(TenantPlanService.subscriptionAllowsFeatures(subscription("CANCEL_REQUESTED", null, null), TODAY));
+    }
+
     @Test void canceladaExpiradaSuspensaEDesconhecidaBloqueiam() {
         for (String status : new String[]{"CANCELED", "EXPIRED", "SUSPENDED", "WHATEVER"}) {
             assertFalse(TenantPlanService.subscriptionAllowsFeatures(

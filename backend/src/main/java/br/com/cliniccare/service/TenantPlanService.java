@@ -75,13 +75,13 @@ public class TenantPlanService {
             case "TRIAL" -> {
                 java.time.LocalDate trialEnd = subscription.getTrialEndsAt() != null
                     ? subscription.getTrialEndsAt() : subscription.getDueDate();
-                return trialEnd == null || !trialEnd.isBefore(today);
+                return trialEnd != null && !trialEnd.isBefore(today); // fail-closed
             }
             case "ACTIVE", "PAST_DUE", "CANCEL_REQUESTED" -> {
                 // Vencido além da carência curta não libera recursos, mesmo se o
                 // status ainda estiver ACTIVE (inadimplência sem baixa do gateway).
                 java.time.LocalDate due = subscription.getDueDate();
-                return due == null || !due.plusDays(GRACE_DAYS).isBefore(today);
+                return due != null && !due.plusDays(GRACE_DAYS).isBefore(today); // fail-closed
             }
             default -> {
                 return false; // CANCELED, EXPIRED, SUSPENDED e status desconhecidos
