@@ -25,6 +25,10 @@ public class AppointmentController {
  @PatchMapping("/{id}/status") @Transactional public Appointment status(@PathVariable UUID id,@RequestBody Map<String,String> body){
   planService.requireFeature("agenda","Agenda");Appointment a=get(id);String status=body==null?null:body.get("status");if(status==null||status.isBlank())throw new IllegalArgumentException("Informe o novo status.");
   statusPolicy.validate(status,a.getStatus(),TenantAccess.principal().role(),a.getStartsAt(),Instant.now());
+  if("COMPLETED".equals(status)&&Instant.now().isBefore(a.getEndsAt())){
+   Long signed=jdbc.queryForObject("SELECT count(*) FROM clinical_records WHERE tenant_id=? AND appointment_id=? AND status='SIGNED'",Long.class,TenantAccess.tenantId(),a.getId());
+   if(signed==null||signed==0)throw new IllegalArgumentException("Conclusão antes do fim do atendimento exige prontuário assinado.");
+  }
   a.setStatus(status);Appointment saved=appointments.save(a);
   if(Set.of("CANCELED","CANCELED_BY_PROFESSIONAL").contains(status))
       removeLinkIfNoActiveAppointments(TenantAccess.tenantId(),a.getPatientId(),a.getTherapistId(),a.getId());
@@ -42,7 +46,7 @@ public class AppointmentController {
         &&!Set.of("CANCELED","CANCELED_BY_PROFESSIONAL").contains(x.getStatus())).count();
   if(remaining==0)jdbc.update("DELETE FROM patient_provider_links WHERE tenant_id=? AND patient_id=? AND user_id=?",t,patient,therapist);
  }
- private String normalizeRoom(String room){return room==null||room.isBlank()?null:room.trim();}
+ private String normalizeRoom(String room){if(room!=null&&room.trim().length()>80)throw new IllegalArgumentException("Nome da sala muito longo.");return room==null||room.isBlank()?null:room.trim();}
  private void validateReferences(UUID t,AppointmentRequest r,boolean creating,Instant existingStart){
   if(!r.endsAt().isAfter(r.startsAt()))throw new IllegalArgumentException("O horário final deve ser posterior ao inicial.");
   Duration duration=Duration.between(r.startsAt(),r.endsAt());
@@ -58,5 +62,5 @@ public class AppointmentController {
   AppUser u=users.findById(r.therapistId()).filter(x->t.equals(x.getTenantId())&&x.isActive()&&("THERAPIST".equals(x.getRole())||("STAFF".equals(x.getRole())&&x.getSpecialtyCode()!=null&&!x.getSpecialtyCode().isBlank())||("CLINIC_OWNER".equals(x.getRole())&&x.getId().equals(TenantAccess.userId())&&(solo||(x.getSpecialtyCode()!=null&&!x.getSpecialtyCode().isBlank()))))).orElseThrow(()->new IllegalArgumentException("Profissional não encontrado ou sem perfil de atendimento nesta clínica."));
   if(r.unitId()!=null)units.findByIdAndTenantId(r.unitId(),t).orElseThrow(()->new IllegalArgumentException("Unidade não pertence a esta clínica."));if(!r.endsAt().isAfter(r.startsAt()))throw new IllegalArgumentException("O horário final deve ser posterior ao inicial.");
  }
- private void checkConflict(UUID t,UUID therapist,UUID patient,UUID unit,String room,Instant start,Instant end,UUID exclude){if(appointments.countConflicts(t,therapist,start,end,exclude)>0)throw new IllegalArgumentException("O profissional já possui um atendimento neste horário.");if(appointments.countPatientConflicts(t,patient,start,end,exclude)>0)throw new IllegalArgumentException("O paciente já possui um atendimento neste horário.");if(appointments.countRoomConflicts(t,unit,room,start,end,exclude)>0)throw new IllegalArgumentException("A sala selecionada já está ocupada neste horário.");}
+ private void checkConflict(UUID t,UUID therapist,UUID patient,UUID unit,String room,Instant start,Instant end,UUID exclude){if(appointments.countConflicts(t,therapist,start,end,exclude)>0)throw new IllegalArgumentException("O profissional já possui um atendimento neste horário.");if(appointments.countPatientConflicts(t,patient,start,end,exclude)>0)throw new IllegalArgumentException("O paciente já possui um atendimento neste horário.");}
 }

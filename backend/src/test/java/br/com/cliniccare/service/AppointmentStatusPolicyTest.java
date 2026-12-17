@@ -41,6 +41,19 @@ class AppointmentStatusPolicyTest {
     }
 
     @Test
+    void transicoesInvalidasSaoBloqueadas() {
+        // M2: falta não vira conclusão (fraude de folha) e atendimento iniciado não volta à agenda.
+        Instant past = now.minus(1, ChronoUnit.HOURS);
+        assertThrows(IllegalArgumentException.class,
+            () -> policy.validate("COMPLETED", "NO_SHOW", "CLINIC_OWNER", past, now));
+        assertThrows(IllegalArgumentException.class,
+            () -> policy.validate("SCHEDULED", "NO_SHOW", "CLINIC_OWNER", past, now));
+        assertThrows(IllegalArgumentException.class,
+            () -> policy.validate("SCHEDULED", "IN_PROGRESS", "CLINIC_OWNER", past, now));
+        assertDoesNotThrow(() -> policy.validate("NO_SHOW_NOTICE", "NO_SHOW", "CLINIC_OWNER", past, now));
+    }
+
+    @Test
     void statusConcluidoOuCanceladoNaoPodeSerReaberto() {
         assertThrows(IllegalArgumentException.class,
             () -> policy.validate("IN_PROGRESS", "COMPLETED", "CLINIC_OWNER", now.minusSeconds(60), now));

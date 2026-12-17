@@ -54,13 +54,14 @@ public class TeamController {
     private final TenantRepository tenants;
     private final String frontendUrl;
     private final br.com.cliniccare.service.TenantPlanService planService;
+    private final org.springframework.jdbc.core.JdbcTemplate jdbc;
 
     public TeamController(AppUserRepository users, SubscriptionRepository subscriptions, PlanRepository plans,
                           PasswordEncoder encoder, TenantScope scope, RefreshTokenRepository refreshTokens, AppointmentRepository appointments, PatientRepository patients, TeamInvitationRepository invitations, TenantRepository tenants, @Value("${app.frontend-url}") String frontendUrl,
-                          br.com.cliniccare.service.TenantPlanService planService) {
+                          br.com.cliniccare.service.TenantPlanService planService, org.springframework.jdbc.core.JdbcTemplate jdbc) {
         this.users = users; this.subscriptions = subscriptions; this.plans = plans; this.encoder = encoder;
         this.scope = scope; this.refreshTokens = refreshTokens; this.appointments = appointments; this.patients = patients; this.invitations = invitations; this.tenants = tenants; this.frontendUrl = frontendUrl;
-        this.planService = planService;
+        this.planService = planService; this.jdbc = jdbc;
     }
 
     public record MemberRequest(@NotBlank @Size(max = 180) String fullName, @Email @NotBlank @Size(max = 180) String email, @NotBlank String role,
@@ -375,9 +376,19 @@ public class TeamController {
     }
 
     private void checkProfessionalLimit(UUID tenant, String role, String specialtyCode, UUID excludedUser, boolean countPendingInvitations) {
-        if (!isProfessional(role, specialtyCode) && !(countPendingInvitations && "THERAPIST".equals(role))) return;
+        jdbc.queryForObject("select pg_advisory_xact_lock(hashtext(?))", Object.class, tenant + ":team");
         Subscription subscription = subscriptions.findFirstByTenantIdOrderByCreatedAtDesc(tenant).orElseThrow();
         Plan plan = plans.findById(subscription.getPlanId()).orElseThrow();
+        // maxUsers: todos os colaboradores ativos/pendentes, não só profissionais.
+        if (excludedUser == null && plan.getMaxUsers() != null) {
+            long currentUsers = users.findAllByTenantIdOrderByFullNameAsc(tenant).stream()
+                .filter(u -> ROLES.contains(u.getRole())).count();
+            long pendingInvitations = invitations.findAllByTenantIdAndUsedAtIsNullAndRevokedAtIsNullOrderByCreatedAtDesc(tenant).stream()
+                .filter(i -> i.getExpiresAt().isAfter(Instant.now())).count();
+            if (currentUsers + pendingInvitations >= plan.getMaxUsers())
+                throw new IllegalArgumentException("Limite de usuários do plano atingido (" + plan.getMaxUsers() + "). Faça upgrade para adicionar outro colaborador.");
+        }
+        if (!isProfessional(role, specialtyCode) && !(countPendingInvitations && "THERAPIST".equals(role))) return;
         long activeProfessionals = users.findAllByTenantIdOrderByFullNameAsc(tenant).stream()
             .filter(AppUser::isActive)
             .filter(u -> excludedUser == null || !excludedUser.equals(u.getId()))

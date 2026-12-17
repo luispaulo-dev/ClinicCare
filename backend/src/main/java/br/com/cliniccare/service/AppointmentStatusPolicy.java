@@ -36,6 +36,20 @@ public class AppointmentStatusPolicy {
                 "Este atendimento ainda não começou. Só é possível iniciar, concluir ou registrar falta a partir do horário marcado para a chegada do paciente."
             );
         }
+        // Máquina de estados explícita (M2): sem NO_SHOW->COMPLETED etc.
+        java.util.Map<String, Set<String>> transitions = java.util.Map.of(
+            "SCHEDULED", Set.of("CONFIRMED","IN_PROGRESS","COMPLETED","CANCELED","CANCELED_BY_PROFESSIONAL","NO_SHOW","NO_SHOW_NOTICE"),
+            "CONFIRMED", Set.of("SCHEDULED","IN_PROGRESS","COMPLETED","CANCELED","CANCELED_BY_PROFESSIONAL","NO_SHOW","NO_SHOW_NOTICE"),
+            "IN_PROGRESS", Set.of("COMPLETED","NO_SHOW","NO_SHOW_NOTICE"),
+            "NO_SHOW", Set.of("NO_SHOW_NOTICE"),
+            "NO_SHOW_NOTICE", Set.of("NO_SHOW"),
+            "COMPLETED", Set.of("COMPLETED"),
+            "CANCELED", Set.of(),
+            "CANCELED_BY_PROFESSIONAL", Set.of());
+        if (!transitions.getOrDefault(currentStatus, Set.of()).contains(requestedStatus)
+                && !requestedStatus.equals(currentStatus)) {
+            throw new IllegalArgumentException("Transição de status não permitida: " + currentStatus + " -> " + requestedStatus + ".");
+        }
         if (Set.of("CANCELED", "CANCELED_BY_PROFESSIONAL").contains(currentStatus)) {
             throw new IllegalArgumentException("Um atendimento cancelado não pode receber novas alterações de situação.");
         }
