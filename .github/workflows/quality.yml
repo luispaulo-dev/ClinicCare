@@ -23,7 +23,7 @@ jobs:
         run: mvn --batch-mode --no-transfer-progress test
       - name: Upload JUnit and JaCoCo reports
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: backend-test-reports
           path: |
@@ -55,7 +55,7 @@ jobs:
         run: npm run build
       - name: Upload Vitest coverage
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: frontend-coverage
           path: frontend/coverage/
@@ -116,7 +116,7 @@ jobs:
         run: npm run test:e2e
       - name: Upload Playwright artifacts
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: playwright-results
           path: |
