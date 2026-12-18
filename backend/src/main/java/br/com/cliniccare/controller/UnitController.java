@@ -6,7 +6,7 @@ public class UnitController {
  private final UnitRepository repo;private final TenantScope scope;private final br.com.cliniccare.service.TenantPlanService planService;public UnitController(UnitRepository r,TenantScope s,br.com.cliniccare.service.TenantPlanService ps){repo=r;scope=s;planService=ps;}
  public record UnitRequest(@NotBlank String name,String address,String phone,Boolean active){}
  @org.springframework.security.access.prepost.PreAuthorize("@permissionGuard.allowed(authentication, 'CATALOG_READ')")
- @GetMapping @Transactional(readOnly=true) public List<Unit> list(){UUID t=TenantAccess.tenantId();scope.activate(t);return repo.findAllByTenantIdOrderByNameAsc(t);}
+ @GetMapping @Transactional(readOnly=true) public List<Unit> list(){planService.requireFeature("agenda","Assinatura ativa");UUID t=TenantAccess.tenantId();scope.activate(t);return repo.findAllByTenantIdOrderByNameAsc(t);}
  @org.springframework.security.access.prepost.PreAuthorize("@permissionGuard.allowed(authentication, 'CATALOG_WRITE')")
  @PostMapping @Transactional public Unit create(@RequestBody @jakarta.validation.Valid UnitRequest r){planService.requireFeature("agenda","Assinatura ativa");UUID t=TenantAccess.tenantId();scope.activate(t);if(!planService.hasFeature("multiunidade")&&!repo.findAllByTenantIdOrderByNameAsc(t).isEmpty())throw new org.springframework.security.access.AccessDeniedException("O plano atual permite apenas uma unidade. Faça upgrade para cadastrar outra.");Unit u=new Unit();u.setTenantId(t);apply(u,r);return repo.save(u);}
  @org.springframework.security.access.prepost.PreAuthorize("@permissionGuard.allowed(authentication, 'CATALOG_WRITE')")

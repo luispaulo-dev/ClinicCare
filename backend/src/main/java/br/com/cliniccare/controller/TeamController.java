@@ -152,6 +152,7 @@ public class TeamController {
     @org.springframework.security.access.prepost.PreAuthorize("@permissionGuard.allowed(authentication, 'TEAM_READ')")
     @GetMapping @Transactional(readOnly = true)
     public List<Map<String, Object>> list() {
+        planService.requireFeature("agenda", "Assinatura ativa");
         UUID tenant = TenantAccess.tenantId(); scope.activate(tenant); if (soloMode(tenant)) return List.of();
         return users.findAllByTenantIdOrderByFullNameAsc(tenant).stream().filter(u -> ROLES.contains(u.getRole()))
             .map(this::view).toList();

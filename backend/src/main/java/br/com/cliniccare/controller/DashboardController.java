@@ -43,6 +43,7 @@ public class DashboardController {
     @GetMapping
     @Transactional(readOnly = true)
     public Map<String, Object> dashboard() {
+        planService.requireFeature("agenda", "Assinatura ativa");
         UUID t = TenantAccess.tenantId();
         scope.activate(t);
         String role = TenantAccess.principal().role();

@@ -30,12 +30,14 @@ public class ReportsController {
     private final AppUserRepository users;
     private final TenantScope scope;
     private final br.com.cliniccare.service.TenantPlanService planService;
+    private final br.com.cliniccare.service.AuditService audit;
 
     public ReportsController(FinancialEntryRepository finances, AppointmentRepository appointments,
                              PatientRepository patients, AppUserRepository users, TenantScope scope,
-                             br.com.cliniccare.service.TenantPlanService planService) {
+                             br.com.cliniccare.service.TenantPlanService planService,
+                             br.com.cliniccare.service.AuditService audit) {
         this.finances = finances; this.appointments = appointments; this.patients = patients;
-        this.users = users; this.scope = scope; this.planService = planService;
+        this.users = users; this.scope = scope; this.planService = planService; this.audit = audit;
     }
 
     @org.springframework.security.access.prepost.PreAuthorize("@permissionGuard.allowed(authentication, 'REPORTS_READ') and @permissionGuard.allowed(authentication, 'FINANCE_READ')")
@@ -322,7 +324,10 @@ public class ReportsController {
         };
     }
     private ResponseEntity<byte[]> csvResponse(String filename, String content) {
+        // Exportação sensível: auditoria + sem cache.
+        audit.log(TenantAccess.tenantId(), TenantAccess.userId(), "REPORT_EXPORTED", "REPORT", null, Map.of("file", filename));
         return ResponseEntity.ok().contentType(new MediaType("text", "csv", StandardCharsets.UTF_8))
+            .header(HttpHeaders.CACHE_CONTROL, "no-store")
             .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=" + filename)
             .body(("\uFEFF" + content).getBytes(StandardCharsets.UTF_8));
     }
