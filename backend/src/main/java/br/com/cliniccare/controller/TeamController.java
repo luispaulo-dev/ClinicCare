@@ -54,14 +54,17 @@ public class TeamController {
     private final TenantRepository tenants;
     private final String frontendUrl;
     private final br.com.cliniccare.service.TenantPlanService planService;
+    private final br.com.cliniccare.service.AuditService audit;
     private final org.springframework.jdbc.core.JdbcTemplate jdbc;
 
     public TeamController(AppUserRepository users, SubscriptionRepository subscriptions, PlanRepository plans,
                           PasswordEncoder encoder, TenantScope scope, RefreshTokenRepository refreshTokens, AppointmentRepository appointments, PatientRepository patients, TeamInvitationRepository invitations, TenantRepository tenants, @Value("${app.frontend-url}") String frontendUrl,
-                          br.com.cliniccare.service.TenantPlanService planService, org.springframework.jdbc.core.JdbcTemplate jdbc) {
+                          br.com.cliniccare.service.TenantPlanService planService,
+                          br.com.cliniccare.service.AuditService audit,
+                          org.springframework.jdbc.core.JdbcTemplate jdbc) {
         this.users = users; this.subscriptions = subscriptions; this.plans = plans; this.encoder = encoder;
         this.scope = scope; this.refreshTokens = refreshTokens; this.appointments = appointments; this.patients = patients; this.invitations = invitations; this.tenants = tenants; this.frontendUrl = frontendUrl;
-        this.planService = planService; this.jdbc = jdbc;
+        this.planService = planService; this.audit = audit; this.jdbc = jdbc;
     }
 
     public record MemberRequest(@NotBlank @Size(max = 180) String fullName, @Email @NotBlank @Size(max = 180) String email, @NotBlank String role,
@@ -113,6 +116,7 @@ public class TeamController {
         invitation.setTokenHash(hashToken(rawToken)); invitation.setCreatedBy(TenantAccess.userId());
         invitation.setExpiresAt(Instant.now().plus(java.time.Duration.ofHours(72)));
         invitations.saveAndFlush(invitation);
+        audit.log(tenant, TenantAccess.userId(), "TEAM_INVITATION_CREATED", "TEAM_INVITATION", invitation.getId(), Map.of("role", role));
         String base = frontendUrl == null ? "http://localhost:5174" : frontendUrl.replaceAll("/+$", "");
         String link = base + "/cadastro#convite=" + java.net.URLEncoder.encode(rawToken, java.nio.charset.StandardCharsets.UTF_8); // fragmento: não vai para logs/histórico de servidor
         Map<String,Object> result = new LinkedHashMap<>(); result.put("id", invitation.getId()); result.put("link", link);
@@ -167,7 +171,9 @@ public class TeamController {
         user.setEmail(email); user.setRole(role); user.setSpecialtyCode(blankToNull(request.specialtyCode()));
         user.setPasswordHash(encoder.encode(request.password())); applyCompensation(user, request);
         user.setMustChangePassword(true);
-        return view(users.saveAndFlush(user));
+        AppUser saved = users.saveAndFlush(user);
+        audit.log(tenant, TenantAccess.userId(), "TEAM_MEMBER_CREATED", "APP_USER", saved.getId(), Map.of("role", role));
+        return view(saved);
     }
 
     @org.springframework.security.access.prepost.PreAuthorize("@permissionGuard.allowed(authentication, 'TEAM_WRITE')")
@@ -197,7 +203,10 @@ public class TeamController {
             refreshTokens.findAllByUserIdAndRevokedAtIsNull(user.getId()).forEach(token -> token.setRevokedAt(Instant.now()));
         }
         if (passwordChange) user.setMustChangePassword(true);
-        return view(users.saveAndFlush(user));
+        AppUser saved = users.saveAndFlush(user);
+        audit.log(tenant, TenantAccess.userId(), "TEAM_MEMBER_UPDATED", "APP_USER", saved.getId(),
+            Map.of("role", role, "passwordReset", passwordChange));
+        return view(saved);
     }
 
     @org.springframework.security.access.prepost.PreAuthorize("@permissionGuard.allowed(authentication, 'TEAM_WRITE')")
@@ -246,6 +255,7 @@ public class TeamController {
         }
         user.setActive(activating);
         if (!user.isActive()) refreshTokens.findAllByUserIdAndRevokedAtIsNull(user.getId()).forEach(token -> token.setRevokedAt(Instant.now()));
+        audit.log(tenant, TenantAccess.userId(), activating ? "TEAM_MEMBER_ACTIVATED" : "TEAM_MEMBER_DEACTIVATED", "APP_USER", user.getId(), Map.of("role", user.getRole()));
         return view(user);
     }
 
