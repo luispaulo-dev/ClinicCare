@@ -33,7 +33,11 @@ public class SuperAdminBootstrap {
             }
 
             // Nunca reseta senha, papel ou status de uma conta que já exista.
-            if (users.findByEmailIgnoreCase(email).isPresent()) {
+            var existing = users.findByEmailIgnoreCase(email);
+            if (existing.isPresent()) {
+                if (!"SUPER_ADMIN".equals(existing.get().getRole()))
+                    org.slf4j.LoggerFactory.getLogger(SuperAdminBootstrap.class)
+                        .error("SUPER_ADMIN_EMAIL já pertence a uma conta comum; superadmin NÃO foi criado. Verifique possível squatting.");
                 return;
             }
 

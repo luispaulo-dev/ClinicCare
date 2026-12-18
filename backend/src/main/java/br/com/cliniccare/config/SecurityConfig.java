@@ -32,7 +32,8 @@ public class SecurityConfig {
     h.httpStrictTransportSecurity(s->s.includeSubDomains(true).maxAgeInSeconds(31536000));
    })
    .exceptionHandling(e->e.authenticationEntryPoint(new HttpStatusEntryPoint(HttpStatus.UNAUTHORIZED)))
-   .authorizeHttpRequests(a->a.requestMatchers("/api/auth/**","/actuator/health","/actuator/health/**","/v3/api-docs/**","/swagger-ui/**","/swagger-ui.html").permitAll()
+   .authorizeHttpRequests(a->a.requestMatchers("/api/auth/**","/actuator/health","/actuator/health/**").permitAll()
+    .requestMatchers("/v3/api-docs/**","/swagger-ui/**","/swagger-ui.html").hasRole("SUPER_ADMIN")
     .requestMatchers(HttpMethod.OPTIONS,"/**").permitAll().anyRequest().authenticated())
    .addFilterBefore(jwt, UsernamePasswordAuthenticationFilter.class).httpBasic(h->h.disable()).formLogin(f->f.disable()).build();
  }
