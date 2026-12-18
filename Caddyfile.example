@@ -1,0 +1,7 @@
+# Proxy TLS de produção (auditoria M13): aponte o domínio e rode o Caddy
+# na frente do frontend (que só escuta em loopback no compose).
+# Troque FRONTEND_URL para https://clinica.exemplo.com.br no .env.
+clinica.exemplo.com.br {
+    reverse_proxy 127.0.0.1:5174
+    header Strict-Transport-Security "max-age=31536000; includeSubDomains"
+}

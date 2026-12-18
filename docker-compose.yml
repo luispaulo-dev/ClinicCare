@@ -41,6 +41,10 @@ services:
       TZ: America/Sao_Paulo
     ports: ["127.0.0.1:8080:8080"]
     volumes: ["cliniccare_uploads:/app/uploads"]
+    cap_drop: ["ALL"]
+    security_opt: ["no-new-privileges:true"]
+    read_only: true
+    tmpfs: ["/tmp"]
     depends_on:
       db: {condition: service_healthy}
     healthcheck:
@@ -54,6 +58,13 @@ services:
     container_name: cliniccare-frontend
     restart: "no"
     ports: ["127.0.0.1:5174:80"]
+    cap_drop: ["ALL"]
+    # Nginx oficial: master root precisa chown nos temp dirs (tmpfs abaixo),
+    # setuid/setgid pros workers e bind na porta 80. Sem isso: emerg chown.
+    cap_add: ["CHOWN", "SETUID", "SETGID", "NET_BIND_SERVICE"]
+    security_opt: ["no-new-privileges:true"]
+    read_only: true
+    tmpfs: ["/tmp", "/var/cache/nginx", "/var/run"]
     depends_on:
       api: {condition: service_healthy}
     healthcheck:
@@ -62,31 +73,6 @@ services:
       timeout: 5s
       retries: 12
       start_period: 10s
-  tests:
-    profiles: ["test"]
-    image: docker:27-cli
-    container_name: cliniccare-tests
-    restart: "no"
-    environment:
-      HOST_PROJECT_DIR: ${HOST_PROJECT_DIR:-${PWD}}
-      SUPER_ADMIN_EMAIL: ${SUPER_ADMIN_EMAIL:-}
-      SUPER_ADMIN_PASSWORD: ${SUPER_ADMIN_PASSWORD:-}
-    volumes:
-      - /var/run/docker.sock:/var/run/docker.sock
-      - .:/project:ro
-    working_dir: /project
-    entrypoint: ["sh", "-c"]
-    command:
-      - >-
-        apk add --no-cache bash >/dev/null &&
-        echo '[1/3] Testes frontend' && bash scripts/test-frontend-docker.sh &&
-        echo '[2/3] Testes backend' && bash scripts/test-backend-docker.sh &&
-        echo '[3/3] Testes E2E' && bash scripts/test-e2e-docker.sh &&
-        echo 'BATERIA CONCLUÍDA COM SUCESSO'
-    depends_on:
-      db: {condition: service_healthy}
-      api: {condition: service_healthy}
-      frontend: {condition: service_healthy}
   pgadmin:
     profiles: ["admin-tools"]
     image: dpage/pgadmin4:8

@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
+umask 077
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT_DIR"
 BASELINE="$ROOT_DIR/backups/demo-baseline.dump"
@@ -30,7 +31,7 @@ if [[ "$CONFIRM" != "RESTAURAR" ]]; then
   exit 0
 fi
 
-mkdir -p "$ROOT_DIR/backups"
+mkdir -p "$ROOT_DIR/backups"; chmod 700 "$ROOT_DIR/backups"
 STAMP="$(date +%Y%m%d-%H%M%S)"
 CURRENT_BACKUP="$ROOT_DIR/backups/banco-antes-do-reset-$STAMP.dump"
 

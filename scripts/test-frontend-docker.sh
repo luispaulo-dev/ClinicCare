@@ -27,4 +27,4 @@ docker run --rm \
   -v cliniccare_v20_npm_cache:/root/.npm \
   -w /workspace \
   node:22-bookworm \
-  bash -lc 'npm ci --no-audit --no-fund && npm test && npm run test:coverage && npm run build'
+  bash -lc 'npm ci --ignore-scripts --no-fund && npm test && npm run test:coverage && npm run build'

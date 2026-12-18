@@ -41,4 +41,4 @@ docker run --rm --network host --ipc=host \
   -e E2E_SUPER_ADMIN_EMAIL="$SUPER_ADMIN_EMAIL" \
   -e E2E_SUPER_ADMIN_PASSWORD="$SUPER_ADMIN_PASSWORD" \
   node:22-bookworm \
-  bash -lc 'npm ci --no-audit --no-fund && npx playwright install --with-deps chromium && npm run test:e2e'
+  bash -lc 'npm ci --ignore-scripts --no-fund && npx playwright install --with-deps chromium && npm run test:e2e'
