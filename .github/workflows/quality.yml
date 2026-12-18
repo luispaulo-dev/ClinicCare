@@ -43,7 +43,10 @@ jobs:
           cache-dependency-path: frontend/package-lock.json
       - name: Install dependencies
         working-directory: frontend
-        run: npm ci --no-audit --no-fund
+        run: npm ci --ignore-scripts --no-fund
+      - name: SCA (npm audit)
+        working-directory: frontend
+        run: npm audit --audit-level=high
       - name: Unit tests with coverage
         working-directory: frontend
         run: npm run test:coverage
@@ -102,7 +105,7 @@ jobs:
       - name: Install browser test dependencies
         working-directory: frontend
         run: |
-          npm ci --no-audit --no-fund
+          npm ci --ignore-scripts --no-fund
           npx playwright install --with-deps chromium
       - name: Run Playwright
         working-directory: frontend
