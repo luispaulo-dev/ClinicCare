@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
+umask 077
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT_DIR"
 
@@ -26,11 +27,16 @@ for key in POSTGRES_PASSWORD APP_DB_PASSWORD PGADMIN_PASSWORD JWT_SECRET; do
   if [[ -z "$current" ]]; then echo "ERRO: $key está vazio em .env. Preencha-o com o valor da instalação atual." >&2; exit 2; fi
   if [[ ${#current} -lt 32 ]]; then echo "AVISO: $key possui menos de 32 caracteres. O valor foi preservado para não quebrar a conexão com um banco existente; avalie uma rotação coordenada antes de expor o serviço." >&2; fi
 done
-# Demo accounts/billing simulation are enabled only for this local presentation script.
-set_env DEMO_SEED_ENABLED true
-set_env BILLING_SIMULATION true
-set_env SPRING_FLYWAY_LOCATIONS 'classpath:db/migration,classpath:db/demo'
+# Demo accounts/billing simulation are enabled only for this local presentation run:
+# flags NÃO são persistidas no .env (um `docker compose up` posterior sobe sem demo).
+set_env DEMO_SEED_ENABLED false
+set_env BILLING_SIMULATION false
+set_env SPRING_FLYWAY_LOCATIONS 'classpath:db/migration'
 set_env SPRINGDOC_ENABLED false
+export DEMO_SEED_ENABLED=true
+export BILLING_SIMULATION=true
+export SPRING_FLYWAY_LOCATIONS='classpath:db/migration,classpath:db/demo'
+export SPRINGDOC_ENABLED=false
 if ! grep -q '^SUPER_ADMIN_EMAIL=' .env || [[ -z "$(grep -m1 '^SUPER_ADMIN_EMAIL=' .env | cut -d= -f2-)" ]]; then set_env SUPER_ADMIN_EMAIL superadmin@cliniccare.local; fi
 super_admin_password="$(grep -m1 '^SUPER_ADMIN_PASSWORD=' .env | cut -d= -f2- || true)"
 if [[ -z "$super_admin_password" ]]; then set_env SUPER_ADMIN_PASSWORD "$(random_secret)"; fi
@@ -43,7 +49,7 @@ docker compose up -d --build --wait --wait-timeout 240
 
 BASELINE="$ROOT_DIR/backups/demo-baseline.dump"
 if [[ ! -s "$BASELINE" ]]; then
-  mkdir -p "$ROOT_DIR/backups"; TMP_FILE="$(mktemp "$ROOT_DIR/backups/.demo-baseline.XXXXXX")"; trap 'rm -f "$TMP_FILE"' EXIT
+  mkdir -p "$ROOT_DIR/backups"; chmod 700 "$ROOT_DIR/backups"; TMP_FILE="$(mktemp "$ROOT_DIR/backups/.demo-baseline.XXXXXX")"; trap 'rm -f "$TMP_FILE"' EXIT
   echo "Criando a referência inicial da demonstração..."
   docker compose exec -T db pg_dump -U cliniccare -d cliniccare -Fc > "$TMP_FILE"
   docker compose exec -T db pg_restore --list < "$TMP_FILE" >/dev/null
