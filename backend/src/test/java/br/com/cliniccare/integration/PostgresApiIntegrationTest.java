@@ -101,8 +101,22 @@ class PostgresApiIntegrationTest {
                 .content("{\"role\":\"THERAPIST\"}"))
             .andExpect(status().isOk()).andExpect(jsonPath("$.link").isNotEmpty()).andReturn();
         String link = json(invitationResult).path("link").asText();
-        String token = UriComponentsBuilder.fromUriString(link).build().getQueryParams().getFirst("convite");
+        // Token vai no fragmento (#convite=) para não ficar em log/histórico de servidor.
+        assertTrue(link.contains("#convite="), "O link do convite deve trazer o token no fragmento.");
+        String fragment = UriComponentsBuilder.fromUriString(link).build().getFragment();
+        String token = null;
+        if (fragment != null) {
+            for (String part : fragment.split("&")) {
+                if (part.startsWith("convite=")) {
+                    token = java.net.URLDecoder.decode(part.substring("convite=".length()), java.nio.charset.StandardCharsets.UTF_8);
+                }
+            }
+        }
+        if (token == null) {
+            token = UriComponentsBuilder.fromUriString(link).build().getQueryParams().getFirst("convite");
+        }
         assertNotNull(token);
+        assertFalse(token.isBlank());
 
         mvc.perform(get("/api/auth/invitations/{token}", token))
             .andExpect(status().isOk()).andExpect(jsonPath("$.role").value("THERAPIST"));

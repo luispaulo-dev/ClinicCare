@@ -111,10 +111,10 @@ public class TeamController {
         String rawToken = Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
         TeamInvitation invitation = new TeamInvitation(); invitation.setTenantId(tenant); invitation.setRole(role);
         invitation.setTokenHash(hashToken(rawToken)); invitation.setCreatedBy(TenantAccess.userId());
-        invitation.setExpiresAt(Instant.now().plus(java.time.Duration.ofDays(7)));
+        invitation.setExpiresAt(Instant.now().plus(java.time.Duration.ofHours(72)));
         invitations.saveAndFlush(invitation);
         String base = frontendUrl == null ? "http://localhost:5174" : frontendUrl.replaceAll("/+$", "");
-        String link = base + "/cadastro?convite=" + java.net.URLEncoder.encode(rawToken, java.nio.charset.StandardCharsets.UTF_8);
+        String link = base + "/cadastro#convite=" + java.net.URLEncoder.encode(rawToken, java.nio.charset.StandardCharsets.UTF_8); // fragmento: não vai para logs/histórico de servidor
         Map<String,Object> result = new LinkedHashMap<>(); result.put("id", invitation.getId()); result.put("link", link);
         result.put("role", role); result.put("expiresAt", invitation.getExpiresAt()); result.put("uses", 1);
         return result;

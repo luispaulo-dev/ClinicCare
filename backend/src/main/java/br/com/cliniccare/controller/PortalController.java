@@ -7,7 +7,7 @@ public class PortalController {
  private final PatientRepository patients;private final AppointmentRepository appointments;private final ClinicalRecordRepository records;private final FinancialEntryRepository finances;private final AppUserRepository users;private final TenantScope scope;private final ClinicalAttachmentRepository attachments;private final Path uploads;private final br.com.cliniccare.service.TenantPlanService planService;private final PatientPortalMembershipRepository memberships;private final TenantRepository tenants;private final br.com.cliniccare.service.AuthService authService;private final br.com.cliniccare.service.ConsentService consentService;private final org.springframework.jdbc.core.JdbcTemplate jdbc;private final PatientPortalLinkCodeRepository portalLinkCodes;private final NotificationRepository notifications;
  public PortalController(PatientRepository p,AppointmentRepository a,ClinicalRecordRepository c,FinancialEntryRepository f,AppUserRepository u,TenantScope s,ClinicalAttachmentRepository at,@Value("${app.uploads-dir}") String dir,br.com.cliniccare.service.TenantPlanService ps,PatientPortalMembershipRepository memberships,TenantRepository tenants,br.com.cliniccare.service.AuthService authService,br.com.cliniccare.service.ConsentService consentService,org.springframework.jdbc.core.JdbcTemplate jdbc,PatientPortalLinkCodeRepository portalLinkCodes,NotificationRepository notifications){patients=p;appointments=a;records=c;finances=f;users=u;scope=s;attachments=at;uploads=Paths.get(dir).toAbsolutePath().normalize();planService=ps;this.memberships=memberships;this.tenants=tenants;this.authService=authService;this.consentService=consentService;this.jdbc=jdbc;this.portalLinkCodes=portalLinkCodes;this.notifications=notifications;}
  public record AppointmentRequest(@NotBlank String therapistId,@NotBlank String startsAt,@NotBlank String endsAt){}
- public record LinkClinicRequest(@NotBlank String code){}
+ public record LinkClinicRequest(@NotBlank @jakarta.validation.constraints.Size(max=256) String code){}
  private UUID patientId(){planService.requireFeature("portal","Portal do paciente");AuthPrincipal p=TenantAccess.principal();if(!"PATIENT".equals(p.role())||p.patientId()==null)throw new org.springframework.security.access.AccessDeniedException("Acesso exclusivo do portal do paciente.");return p.patientId();}
  @GetMapping("/clinics") @Transactional(readOnly=true) public List<Map<String,Object>> clinics(){
   UUID userId=TenantAccess.userId();UUID currentTenant=TenantAccess.tenantId();patientId();scope.activateForUser(currentTenant,userId);
@@ -22,7 +22,7 @@ public class PortalController {
  @PostMapping("/clinics/link") @Transactional public Map<String,Object> linkClinic(@Valid @RequestBody LinkClinicRequest request){
   UUID currentPatient=patientId();
   AuthPrincipal principal=TenantAccess.principal();
-  String hash=hashPortalCode(request.code().trim());scope.activatePortalCodeLookup(hash);
+  String hash=hashPortalCode(request.code().trim());authService.recordAttempt("portal-link",hash,10,15*60*1000L);authService.recordAttempt("portal-link-user",principal.userId().toString(),10,15*60*1000L);scope.activatePortalCodeLookup(hash);
   PatientPortalLinkCode code=portalLinkCodes.findByTokenHashAndUsedAtIsNullAndRevokedAtIsNull(hash)
    .orElseThrow(()->new IllegalArgumentException("Código inválido, expirado ou já utilizado. Solicite outro à clínica."));
   if(code.getExpiresAt().isBefore(Instant.now()))throw new IllegalArgumentException("Este código expirou. Solicite outro à clínica.");

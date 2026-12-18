@@ -22,9 +22,9 @@ test('convite aberto na sessão do proprietário exige troca explícita e manté
   expect(response.ok()).toBeTruthy()
   const invitation = await response.json() as { id: string; link: string }
   try {
-    const token = new URL(invitation.link).searchParams.get('convite')
+    const token = new URLSearchParams(new URL(invitation.link).hash.replace(/^#/, '')).get('convite')
     expect(token).toBeTruthy()
-    await page.goto(`/cadastro?convite=${encodeURIComponent(token!)}`, { timeout: 15_000 })
+    await page.goto(`/cadastro#convite=${encodeURIComponent(token!)}`, { timeout: 15_000 })
     await expect(page.getByRole('heading', { name: 'Convite recebido' })).toBeVisible({ timeout: 10_000 })
     await expect(page.getByText('Clínica Modelo ClinicCare')).toBeVisible({ timeout: 10_000 })
     // Espera a resposta do logout explicitamente: se o POST /auth/logout

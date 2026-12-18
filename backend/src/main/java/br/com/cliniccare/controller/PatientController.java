@@ -49,14 +49,15 @@ public class PatientController {
   Patient patient=patients.findByIdAndTenantId(id,tenant).orElseThrow(()->new NoSuchElementException("Paciente não encontrado."));
   if(!"ACTIVE".equals(patient.getStatus()))throw new IllegalArgumentException("Somente pacientes ativos podem receber convite do portal.");
   if(portalMemberships.findByTenantIdAndPatientId(tenant,id).isPresent())throw new IllegalArgumentException("Este paciente já possui uma conta vinculada ao portal.");
+  jdbc.queryForObject("select pg_advisory_xact_lock(hashtext(?))",Object.class,tenant+":portal-code:"+id);
   portalLinkCodes.findAllByTenantIdAndPatientIdAndUsedAtIsNullAndRevokedAtIsNull(tenant,id).forEach(code->{code.setRevokedAt(Instant.now());portalLinkCodes.save(code);});
   byte[] random=new byte[32];new java.security.SecureRandom().nextBytes(random);
   String rawCode=Base64.getUrlEncoder().withoutPadding().encodeToString(random);
   PatientPortalLinkCode code=new PatientPortalLinkCode();code.setTenantId(tenant);code.setPatientId(id);
-  code.setTokenHash(hashPortalCode(rawCode));code.setCreatedBy(TenantAccess.userId());code.setExpiresAt(Instant.now().plus(java.time.Duration.ofHours(24)));
+  code.setTokenHash(hashPortalCode(rawCode));code.setCreatedBy(TenantAccess.userId());code.setExpiresAt(Instant.now().plus(java.time.Duration.ofHours(1)));
   portalLinkCodes.saveAndFlush(code);
   audit.log(tenant,TenantAccess.userId(),"PATIENT_PORTAL_INVITE_CREATED","PATIENT",id,Map.of("expiresAt",code.getExpiresAt().toString()));
-  return Map.of("code",rawCode,"expiresAt",code.getExpiresAt(),"message","Entregue este código diretamente ao paciente. Ele é de uso único, expira em 24 horas e não utiliza correspondência de e-mail para conceder acesso.");
+  return Map.of("code",rawCode,"expiresAt",code.getExpiresAt(),"message","Entregue este código diretamente ao paciente. Ele é de uso único, expira em 1 hora e não utiliza correspondência de e-mail para conceder acesso.");
  }
  private String hashPortalCode(String value){try{return java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256").digest(value.getBytes(java.nio.charset.StandardCharsets.UTF_8)));}catch(java.security.NoSuchAlgorithmException ex){throw new IllegalStateException(ex);}}
 
