@@ -30,6 +30,7 @@ public class AppUser {
  @Column(nullable=false) private boolean active=true;
  @Column(name="must_change_password", nullable=false) private boolean mustChangePassword=false;
  @Column(name="last_login_at") private Instant lastLoginAt;
+ @Column(name="email_verified_at") private Instant emailVerifiedAt;
  @Column(name="password_changed_at") private Instant passwordChangedAt;
  @Column(name="auth_version", nullable=false) private long authVersion=0;
  public long getAuthVersion(){return authVersion;} public void setAuthVersion(long v){authVersion=v;}
@@ -49,7 +50,8 @@ public class AppUser {
  public LocalTime getWorkStartTime(){return workStartTime;} public void setWorkStartTime(LocalTime v){workStartTime=v;}
  public LocalTime getWorkEndTime(){return workEndTime;} public void setWorkEndTime(LocalTime v){workEndTime=v;}
  public boolean isActive(){return active;} public void setActive(boolean v){active=v;}
- public Instant getLastLoginAt(){return lastLoginAt;} public void setLastLoginAt(Instant v){lastLoginAt=v;} public boolean isMustChangePassword(){return mustChangePassword;} public void setMustChangePassword(boolean v){mustChangePassword=v;}
+ public Instant getLastLoginAt(){return lastLoginAt;} public void setLastLoginAt(Instant v){lastLoginAt=v;} public Instant getEmailVerifiedAt(){return emailVerifiedAt;} public void setEmailVerifiedAt(Instant v){emailVerifiedAt=v;}
+ public boolean isEmailVerified(){return emailVerifiedAt!=null;} public boolean isMustChangePassword(){return mustChangePassword;} public void setMustChangePassword(boolean v){mustChangePassword=v;}
  public Instant getPasswordChangedAt(){return passwordChangedAt;} public void setPasswordChangedAt(Instant v){passwordChangedAt=v;}
  @JsonIgnore public String getProfilePhotoPath(){return profilePhotoPath;} public void setProfilePhotoPath(String v){profilePhotoPath=v;} @JsonIgnore public String getProfilePhotoContentType(){return profilePhotoContentType;} public void setProfilePhotoContentType(String v){profilePhotoContentType=v;}
 }
