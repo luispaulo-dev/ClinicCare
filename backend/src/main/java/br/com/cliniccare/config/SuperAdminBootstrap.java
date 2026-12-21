@@ -51,6 +51,8 @@ public class SuperAdminBootstrap {
             admin.setPasswordHash(encoder.encode(password));
             admin.setRole("SUPER_ADMIN");
             admin.setActive(true);
+            // Conta criada pela configuração local: não passa por confirmação de e-mail.
+            admin.setEmailVerifiedAt(java.time.Instant.now());
             users.save(admin);
         };
     }

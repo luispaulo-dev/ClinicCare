@@ -34,6 +34,8 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
                     if (pwdAt == null || pwdAt.longValue() < current.getPasswordChangedAt().toEpochMilli())
                         throw new org.springframework.security.authentication.BadCredentialsException("Senha alterada. Entre novamente.");
                 }
+                if (!current.isEmailVerified() && !"SUPER_ADMIN".equals(principal.role()))
+                    throw new org.springframework.security.authentication.BadCredentialsException("Confirme seu e-mail para entrar.");
                 Number av = claims.get("av", Number.class);
                 if (av == null || av.longValue() != current.getAuthVersion())
                     throw new org.springframework.security.authentication.BadCredentialsException("Sessão revogada. Entre novamente.");

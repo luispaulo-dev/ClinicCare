@@ -20,6 +20,7 @@ import java.util.*;
 
 @Service
 public class AuthService {
+ private static final org.slf4j.Logger log=org.slf4j.LoggerFactory.getLogger(AuthService.class);
  private static final long LOGIN_WINDOW_MILLIS = 15 * 60 * 1000L;
  private static final int LOGIN_MAX_FAILURES = 5;
  private static final class AttemptWindow { int failures; long startedAt; long blockedUntil; AttemptWindow(long now){startedAt=now;} }
@@ -74,10 +75,10 @@ public class AuthService {
   if(COMMON_PASSWORDS.contains(lower)||lower.chars().distinct().count()<=3)
    throw new IllegalArgumentException("Escolha uma senha menos previsível (evite sequências e repetições).");
  }
- private final TenantRepository tenants; private final AppUserRepository users; private final PlanRepository plans; private final SubscriptionRepository subscriptions;
+ private final AuthEmailTokenRepository emailTokens; private final TenantRepository tenants; private final AppUserRepository users; private final PlanRepository plans; private final SubscriptionRepository subscriptions;
  private final RefreshTokenRepository refreshTokens; private final PatientRepository patients; private final PatientPortalMembershipRepository memberships; private final TeamInvitationRepository invitations; private final TenantPlanService tenantPlanService; private final PatientPortalLinkCodeRepository portalLinkCodes; private final String frontendUrl; private final br.com.cliniccare.service.ConsentService consentService; private final PasswordEncoder encoder; private final JwtService jwt; private final TenantScope scope; private final long refreshDays;
- public AuthService(TenantRepository tenants,AppUserRepository users,PlanRepository plans,SubscriptionRepository subscriptions,RefreshTokenRepository refreshTokens,PatientRepository patients,br.com.cliniccare.service.ConsentService consentService,PatientPortalMembershipRepository memberships,TeamInvitationRepository invitations,TenantPlanService tenantPlanService,PatientPortalLinkCodeRepository portalLinkCodes,PasswordEncoder encoder,JwtService jwt,TenantScope scope,@Value("${app.jwt.refresh-token-days}") long refreshDays,@Value("${app.frontend-url}") String frontendUrl){
-  this.tenants=tenants;this.users=users;this.plans=plans;this.subscriptions=subscriptions;this.refreshTokens=refreshTokens;this.patients=patients;this.consentService=consentService;this.memberships=memberships;this.invitations=invitations;this.tenantPlanService=tenantPlanService;this.portalLinkCodes=portalLinkCodes;this.encoder=encoder;this.jwt=jwt;this.scope=scope;this.refreshDays=refreshDays;this.frontendUrl=frontendUrl;
+ public AuthService(TenantRepository tenants,AppUserRepository users,PlanRepository plans,SubscriptionRepository subscriptions,RefreshTokenRepository refreshTokens,PatientRepository patients,br.com.cliniccare.service.ConsentService consentService,PatientPortalMembershipRepository memberships,TeamInvitationRepository invitations,TenantPlanService tenantPlanService,PatientPortalLinkCodeRepository portalLinkCodes,AuthEmailTokenRepository emailTokens,PasswordEncoder encoder,JwtService jwt,TenantScope scope,@Value("${app.jwt.refresh-token-days}") long refreshDays,@Value("${app.frontend-url}") String frontendUrl){
+  this.tenants=tenants;this.users=users;this.plans=plans;this.subscriptions=subscriptions;this.refreshTokens=refreshTokens;this.patients=patients;this.consentService=consentService;this.memberships=memberships;this.invitations=invitations;this.tenantPlanService=tenantPlanService;this.portalLinkCodes=portalLinkCodes;this.emailTokens=emailTokens;this.encoder=encoder;this.jwt=jwt;this.scope=scope;this.refreshDays=refreshDays;this.frontendUrl=frontendUrl;
  }
  @Transactional public RegisterResponse register(RegisterRequest req){ return register(req,"unknown"); }
  @Transactional public RegisterResponse register(RegisterRequest req,String remoteAddress){
@@ -104,9 +105,10 @@ public class AuthService {
     user.setSpecialtyCode(req.specialtyCode().trim().toUpperCase(Locale.ROOT));
     user.setWorkDays(String.join(",",selectedDays));user.setWorkStartTime(req.workStartTime());user.setWorkEndTime(req.workEndTime());
    }
-   users.save(user);
+   users.saveAndFlush(user);
    Subscription sub=new Subscription();sub.setTenantId(tenant.getId());sub.setPlanId(plan.getId());sub.setStatus("TRIAL");sub.setTrialEndsAt(LocalDate.now().plusDays(14));sub.setDueDate(LocalDate.now().plusDays(14));subscriptions.save(sub);
-   return new RegisterResponse("ACTIVE",solo?"Espaço autônomo criado com sucesso. Você será o único profissional responsável pelos atendimentos.":"Clínica criada com sucesso.",issue(user,tenant.getName()));
+   sendConfirmationEmail(user);
+   return new RegisterResponse("PENDING_EMAIL_CONFIRMATION",(solo?"Espaço autônomo criado. ":"Clínica criada. ")+"Enviamos um link de confirmação para "+email+". Confirme seu e-mail para entrar — o link vale por 24 horas.",null);
   }
   if("EMPLOYEE".equals(accountType)){
    if(req.invitationToken()==null||req.invitationToken().isBlank())throw new IllegalArgumentException("Funcionários só podem criar conta por um convite enviado pela clínica.");
@@ -123,7 +125,8 @@ public class AuthService {
    AppUser employee=new AppUser();employee.setTenantId(invitedTenant.getId());employee.setFullName(req.fullName().trim());employee.setEmail(email);employee.setPasswordHash(encoder.encode(req.password()));employee.setRole(invitation.getRole());employee.setActive(false);employee.setEmploymentType("SERVICE_PROVIDER");
    users.saveAndFlush(employee);
    invitation.setUsedAt(Instant.now());invitations.save(invitation);
-   return new RegisterResponse("PENDING_APPROVAL","Cadastro enviado para "+invitedTenant.getName()+". A clínica precisa revisar seu perfil, configurar remuneração e ativar o acesso.",null);
+   sendConfirmationEmail(employee);
+   return new RegisterResponse("PENDING_APPROVAL","Cadastro enviado para "+invitedTenant.getName()+". Confirme seu e-mail pelo link que enviamos para "+email+" e aguarde a clínica revisar seu perfil, configurar remuneração e ativar o acesso.",null);
   }
   if("PATIENT".equals(accountType)){
    if(!Boolean.TRUE.equals(req.termsAccepted()))throw new IllegalArgumentException("Para criar o acesso, confirme que leu e aceita a Política de Privacidade e o tratamento dos dados necessários ao atendimento.");
@@ -153,7 +156,8 @@ public class AuthService {
   PatientPortalMembership membership=new PatientPortalMembership();membership.setTenantId(tenantId);membership.setPatientId(patient.getId());membership.setUserId(user.getId());memberships.save(membership);
   link.setUsedAt(Instant.now());portalLinkCodes.save(link);
   consentService.record(tenantId,patient.getId(),"PRIVACY_AND_DATA_PROCESSING","1.0",true,"PATIENT_PORTAL_REGISTRATION",user.getId(),null);
-  return new RegisterResponse("ACTIVE","Acesso ao portal vinculado ao cadastro indicado pela clínica.",issue(user,tenant.getName(),tenantId,patient.getId()));
+  sendConfirmationEmail(user);
+  return new RegisterResponse("PENDING_EMAIL_CONFIRMATION","Acesso ao portal vinculado ao cadastro indicado pela clínica. Enviamos um link de confirmação para "+email+". Confirme seu e-mail para entrar — o link vale por 24 horas.",null);
  }
  @Transactional(readOnly=true) public InvitationPreview previewInvitation(String rawToken){
   if(rawToken==null||rawToken.isBlank())throw new IllegalArgumentException("Link de convite inválido.");
@@ -198,6 +202,9 @@ public class AuthService {
   // Senha certa devolve a reserva do IP: login legítimo não acumula igual a
   // falha, senão clínica atrás de NAT bate no teto sem errar senha nenhuma.
   releaseAttempt("login-ip",hash(Objects.toString(remoteAddress,"unknown")));
+  // Só revela a pendência depois da senha certa (sem oráculo de enumeração).
+  if(!user.isEmailVerified())
+   throw new ResponseStatusException(HttpStatus.FORBIDDEN,"Confirme seu e-mail para entrar. Enviamos um link de confirmação no cadastro — se não encontrar, peça um novo abaixo.");
   user.setLastLoginAt(Instant.now());
   if("PATIENT".equals(user.getRole())){
    PatientPortalMembership membership=defaultMembership(user);
@@ -223,6 +230,7 @@ public class AuthService {
   if(token.getExpiresAt().isBefore(Instant.now())){refreshTokens.revokeIfActive(token.getId(),Instant.now());throw new ResponseStatusException(HttpStatus.UNAUTHORIZED,"Sessão expirada. Entre novamente.");}
   AppUser user=users.findById(token.getUserId()).orElseThrow(()->new ResponseStatusException(HttpStatus.UNAUTHORIZED,"Usuário não encontrado."));
   if (!user.isActive()) { refreshTokens.revokeIfActive(token.getId(),Instant.now()); throw new ResponseStatusException(HttpStatus.UNAUTHORIZED,"Esta conta está desativada. Entre em contato com a clínica."); }
+  if (!user.isEmailVerified()) { refreshTokens.revokeIfActive(token.getId(),Instant.now()); throw new ResponseStatusException(HttpStatus.UNAUTHORIZED,"Confirme seu e-mail para entrar."); }
   if(refreshTokens.revokeIfActive(token.getId(),Instant.now())==0){
    refreshTokens.revokeAllActiveByUserId(token.getUserId(),Instant.now());
    throw new ResponseStatusException(HttpStatus.UNAUTHORIZED,"Sessão inválida. Entre novamente.");
@@ -276,6 +284,58 @@ public class AuthService {
  }
  @Transactional public void logout(String raw){if(raw==null||raw.isBlank())return;refreshTokens.findByTokenHashAndRevokedAtIsNull(hash(raw)).ifPresent(t->{refreshTokens.revokeIfActive(t.getId(),Instant.now());users.findById(t.getUserId()).ifPresent(u->{u.bumpAuthVersion();users.save(u);});});}
 
+
+ // ---- Confirmação de e-mail ----
+ // Token aleatório de uso único, guardado só como hash. Link leva o token no
+ // fragmento (#), igual ao convite: não vai pra log de servidor nem Referer.
+ // Sem provedor de e-mail ainda: o link sai no log do servidor (fallback
+ // local). O envio de verdade entra na etapa do e-mail transacional.
+ /** Troca de e-mail pela equipe: novo endereço precisa confirmar de novo. */
+ @Transactional public void requestEmailConfirmation(AppUser user){sendConfirmationEmail(user);}
+ private void sendConfirmationEmail(AppUser user){
+  String raw=createEmailToken(user,AuthEmailToken.EMAIL_CONFIRMATION,Duration.ofHours(24));
+  String link=frontendBase()+"/confirmar-email#token="+raw;
+  log.info("Confirmação de e-mail para {}: {} (link válido por 24 horas)",user.getEmail(),link);
+ }
+ private String createEmailToken(AppUser user,String purpose,Duration ttl){
+  emailTokens.revokeUnusedByUserIdAndPurpose(user.getId(),purpose,Instant.now());
+  String raw=Base64.getUrlEncoder().withoutPadding().encodeToString(randomBytes(32));
+  AuthEmailToken token=new AuthEmailToken();
+  token.setUserId(user.getId());token.setPurpose(purpose);token.setTokenHash(hash(raw));
+  token.setExpiresAt(Instant.now().plus(ttl));
+  emailTokens.save(token);
+  return raw;
+ }
+ @Transactional public void confirmEmail(String rawToken,String remoteAddress){
+  recordAttempt("confirm-email-ip",hash(Objects.toString(remoteAddress,"unknown")),30,LOGIN_WINDOW_MILLIS);
+  String tokenHash=emailTokenHash(rawToken);
+  recordAttempt("confirm-email",tokenHash,10,LOGIN_WINDOW_MILLIS);
+  AuthEmailToken token=emailTokens.findByTokenHash(tokenHash)
+   .filter(t->AuthEmailToken.EMAIL_CONFIRMATION.equals(t.getPurpose()))
+   .orElseThrow(()->new IllegalArgumentException("Link de confirmação inválido ou expirado. Peça um novo link e tente de novo."));
+  if(emailTokens.consumeIfValid(tokenHash,AuthEmailToken.EMAIL_CONFIRMATION,Instant.now())==0)
+   throw new IllegalArgumentException("Link de confirmação inválido ou expirado. Peça um novo link e tente de novo.");
+  AppUser user=users.findById(token.getUserId())
+   .orElseThrow(()->new IllegalArgumentException("Link de confirmação inválido ou expirado. Peça um novo link e tente de novo."));
+  if(!user.isEmailVerified()){user.setEmailVerifiedAt(Instant.now());users.saveAndFlush(user);}
+  emailTokens.revokeUnusedByUserIdAndPurpose(user.getId(),AuthEmailToken.EMAIL_CONFIRMATION,Instant.now());
+ }
+ /** Resposta genérica sempre: não revela se o e-mail existe ou já foi confirmado. */
+ @Transactional public String resendConfirmation(String rawEmail,String remoteAddress){
+  String email=rawEmail==null?"":rawEmail.trim().toLowerCase(Locale.ROOT);
+  recordAttempt("resend-confirmation",hash(email),5,60*60*1000L);
+  recordAttempt("resend-confirmation-ip",hash(Objects.toString(remoteAddress,"unknown")),20,60*60*1000L);
+  users.findByEmailIgnoreCase(email).filter(u->!u.isEmailVerified()).ifPresent(this::sendConfirmationEmail);
+  return "Se houver uma conta aguardando confirmação para esse e-mail, enviamos um novo link. Confira sua caixa de entrada.";
+ }
+ private String emailTokenHash(String rawToken){
+  if(rawToken==null||rawToken.isBlank())throw new IllegalArgumentException("Link inválido ou expirado. Peça um novo link e tente de novo.");
+  return hash(rawToken.trim());
+ }
+ private String frontendBase(){
+  String base=frontendUrl==null?"":frontendUrl.trim();
+  return base.endsWith("/")?base.substring(0,base.length()-1):base;
+ }
  @Transactional public void changePassword(UUID userId,String currentPassword,String newPassword){recordAttempt("change-password",hash(userId.toString()),5,LOGIN_WINDOW_MILLIS);validatePasswordPolicy(newPassword);AppUser user=users.findById(userId).orElseThrow(()->new NoSuchElementException("Usuário não encontrado."));if(currentPassword==null||!encoder.matches(currentPassword,user.getPasswordHash()))throw new IllegalArgumentException("Senha atual incorreta.");user.setPasswordHash(encoder.encode(newPassword));user.setMustChangePassword(false);user.setPasswordChangedAt(Instant.now());user.bumpAuthVersion();users.saveAndFlush(user);refreshTokens.revokeAllActiveByUserId(userId,Instant.now());clearAttempts("change-password",hash(userId.toString()));}
  private AuthResponse issue(AppUser user,String clinic){return issue(user,clinic,user.getTenantId(),user.getPatientId(),Instant.now());}
  private AuthResponse issue(AppUser user,String clinic,UUID t,UUID p){return issue(user,clinic,t,p,Instant.now());}

@@ -125,6 +125,15 @@ describe('AuthProvider — ciclo de sessão', () => {
     expect(localStorage.getItem('cliniccare.access')).toBeNull()
   })
 
+  it('registra aguardando confirmação de e-mail sem criar sessão', async () => {
+    postMock.mockResolvedValue({ data: { status: 'PENDING_EMAIL_CONFIRMATION', message: 'Confirme seu e-mail', auth: null } } as never)
+    mount()
+    await waitFor(() => expect(screen.getByTestId('loading')).toHaveTextContent('false'))
+    fireEvent.click(screen.getByRole('button', { name: 'register' }))
+    await waitFor(() => expect(screen.getByTestId('result')).toHaveTextContent('true|Confirme seu e-mail'))
+    expect(screen.getByTestId('user')).toHaveTextContent('sem usuário')
+  })
+
   it('registra e autentica quando a API retorna uma sessão ativa', async () => {
     postMock.mockResolvedValue({ data: { status: 'ACTIVE', message: 'Conta criada', auth: authData } } as never)
     mount()

@@ -33,6 +33,13 @@ public class AuthController {
   RefreshCookie.clear(request,response);
   return ResponseEntity.ok(Map.of("mensagem","Sessão encerrada."));
  }
+ @PostMapping("/confirm-email") public ResponseEntity<?> confirmEmail(@Valid @RequestBody ConfirmEmailRequest req,HttpServletRequest request){
+  service.confirmEmail(req.token(),request.getRemoteAddr());
+  return ResponseEntity.ok(Map.of("mensagem","E-mail confirmado. Agora é só entrar com sua senha."));
+ }
+ @PostMapping("/resend-confirmation") public ResponseEntity<?> resendConfirmation(@Valid @RequestBody EmailRequest req,HttpServletRequest request){
+  return ResponseEntity.ok(Map.of("mensagem",service.resendConfirmation(req.email(),request.getRemoteAddr())));
+ }
  @GetMapping("/me") public AuthPrincipal me(){return TenantAccess.principal();}
  public record PasswordChange(String currentPassword,String newPassword){}
  @PostMapping("/change-password") @org.springframework.security.access.prepost.PreAuthorize("isAuthenticated()") public ResponseEntity<?> changePassword(@RequestBody PasswordChange request){service.changePassword(TenantAccess.userId(),request.currentPassword(),request.newPassword());return ResponseEntity.ok(Map.of("mensagem","Senha alterada. Entre novamente com a nova senha."));}

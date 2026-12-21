@@ -21,6 +21,8 @@ public final class AuthDtos {
      Boolean termsAccepted
  ){}
  public record LoginRequest(@Email @NotBlank String email,@NotBlank String password){}
+ public record EmailRequest(@Email @NotBlank @Size(max=180) String email){}
+ public record ConfirmEmailRequest(@NotBlank @Size(max=256) String token){}
  public record RefreshRequest(@Size(max=256) String refreshToken){} // opcional: cookie HttpOnly é a via principal
  public record AuthResponse(String accessToken,String refreshToken,UserView user,String clinicName,boolean mustChangePassword){
   public AuthResponse(String accessToken,String refreshToken,UserView user,String clinicName){this(accessToken,refreshToken,user,clinicName,false);}

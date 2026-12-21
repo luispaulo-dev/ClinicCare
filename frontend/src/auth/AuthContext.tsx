@@ -136,7 +136,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const register = async (payload: Record<string, string | boolean>): Promise<RegisterResult> => {
     const { data } = await api.post<{ status: string; message: string; auth: AuthData | null }>('/auth/register', payload)
     if (data.auth) apply(data.auth)
-    return { pending: data.status === 'PENDING_APPROVAL', message: data.message }
+    return { pending: data.status !== 'ACTIVE', message: data.message }
   }
   const switchPortalClinic = async (tenantId: string) => {
     const { data } = await api.post<AuthData>(`/portal/clinics/${encodeURIComponent(tenantId)}/switch`)

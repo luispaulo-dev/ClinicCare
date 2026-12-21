@@ -63,6 +63,7 @@ class PostgresApiIntegrationTest {
 
     @Autowired MockMvc mvc;
     @Autowired ObjectMapper mapper;
+    @Autowired org.springframework.jdbc.core.JdbcTemplate jdbc;
 
     private String login(String email, String password) throws Exception {
         MvcResult result = mvc.perform(post("/api/auth/login")
@@ -187,11 +188,41 @@ class PostgresApiIntegrationTest {
                     "fullName", "Paciente com código", "email", email,
                     "password", "SenhaIntegracao#2026", "termsAccepted", true))))
             .andExpect(status().isOk())
-            .andExpect(jsonPath("$.status").value("ACTIVE"))
-            .andExpect(jsonPath("$.auth.user.role").value("PATIENT"))
-            .andExpect(jsonPath("$.auth.user.email").value(email))
+            .andExpect(jsonPath("$.status").value("PENDING_EMAIL_CONFIRMATION"))
             .andReturn();
-        assertTrue(json(registration).path("auth").path("accessToken").asText().length() > 20);
+        assertTrue(json(registration).path("auth").isMissingNode() || json(registration).path("auth").isNull(),
+            "Sem sessão antes de confirmar o e-mail.");
+
+        // Login bloqueado até confirmar; reenvio responde genérico.
+        mvc.perform(post("/api/auth/login").contentType(MediaType.APPLICATION_JSON)
+                .content(mapper.writeValueAsBytes(java.util.Map.of("email", email, "password", "SenhaIntegracao#2026"))))
+            .andExpect(status().isForbidden());
+        MvcResult resendKnown = mvc.perform(post("/api/auth/resend-confirmation").contentType(MediaType.APPLICATION_JSON)
+                .content(mapper.writeValueAsBytes(java.util.Map.of("email", email))))
+            .andExpect(status().isOk()).andReturn();
+        MvcResult resendUnknown = mvc.perform(post("/api/auth/resend-confirmation").contentType(MediaType.APPLICATION_JSON)
+                .content(mapper.writeValueAsBytes(java.util.Map.of("email", "ninguem-" + UUID.randomUUID() + "@cliniccare.demo"))))
+            .andExpect(status().isOk()).andReturn();
+        assertEquals(json(resendKnown).path("mensagem").asText(), json(resendUnknown).path("mensagem").asText());
+
+        // Sem provedor de e-mail ainda, o link sai no log; aqui plantamos um
+        // token conhecido (só o hash no banco) pra exercitar o endpoint.
+        String rawToken = "token-integracao-" + UUID.randomUUID();
+        String tokenHash = java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256")
+            .digest(rawToken.getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+        jdbc.update("insert into auth_email_tokens (user_id, purpose, token_hash, expires_at) "
+            + "select id, 'EMAIL_CONFIRMATION', ?, now() + interval '1 hour' from app_users where email = ?",
+            tokenHash, email);
+        mvc.perform(post("/api/auth/confirm-email").contentType(MediaType.APPLICATION_JSON)
+                .content(mapper.writeValueAsBytes(java.util.Map.of("token", rawToken))))
+            .andExpect(status().isOk());
+        // Link é de uso único.
+        mvc.perform(post("/api/auth/confirm-email").contentType(MediaType.APPLICATION_JSON)
+                .content(mapper.writeValueAsBytes(java.util.Map.of("token", rawToken))))
+            .andExpect(status().isBadRequest());
+        String patientToken = login(email, "SenhaIntegracao#2026");
+        mvc.perform(get("/api/portal/profile").header("Authorization", "Bearer " + patientToken))
+            .andExpect(status().isOk());
 
         // Código é de uso único: reutilizar deve falhar.
         mvc.perform(post("/api/auth/register").contentType(MediaType.APPLICATION_JSON)

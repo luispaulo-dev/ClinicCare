@@ -56,15 +56,17 @@ public class TeamController {
     private final br.com.cliniccare.service.TenantPlanService planService;
     private final br.com.cliniccare.service.AuditService audit;
     private final org.springframework.jdbc.core.JdbcTemplate jdbc;
+    private final br.com.cliniccare.service.AuthService authService;
 
     public TeamController(AppUserRepository users, SubscriptionRepository subscriptions, PlanRepository plans,
                           PasswordEncoder encoder, TenantScope scope, RefreshTokenRepository refreshTokens, AppointmentRepository appointments, PatientRepository patients, TeamInvitationRepository invitations, TenantRepository tenants, @Value("${app.frontend-url}") String frontendUrl,
                           br.com.cliniccare.service.TenantPlanService planService,
                           br.com.cliniccare.service.AuditService audit,
-                          org.springframework.jdbc.core.JdbcTemplate jdbc) {
+                          org.springframework.jdbc.core.JdbcTemplate jdbc,
+                          br.com.cliniccare.service.AuthService authService) {
         this.users = users; this.subscriptions = subscriptions; this.plans = plans; this.encoder = encoder;
         this.scope = scope; this.refreshTokens = refreshTokens; this.appointments = appointments; this.patients = patients; this.invitations = invitations; this.tenants = tenants; this.frontendUrl = frontendUrl;
-        this.planService = planService; this.audit = audit; this.jdbc = jdbc;
+        this.planService = planService; this.audit = audit; this.jdbc = jdbc; this.authService = authService;
     }
 
     public record MemberRequest(@NotBlank @Size(max = 180) String fullName, @Email @NotBlank @Size(max = 180) String email, @NotBlank String role,
@@ -172,6 +174,9 @@ public class TeamController {
         user.setEmail(email); user.setRole(role); user.setSpecialtyCode(blankToNull(request.specialtyCode()));
         user.setPasswordHash(encoder.encode(request.password())); applyCompensation(user, request);
         user.setMustChangePassword(true);
+        // Criado direto pelo proprietário com senha temporária: e-mail já confirmado,
+        // senão a pessoa ficaria travada sem link. Cadastro por convite confirma pelo e-mail.
+        user.setEmailVerifiedAt(Instant.now());
         AppUser saved = users.saveAndFlush(user);
         audit.log(tenant, TenantAccess.userId(), "TEAM_MEMBER_CREATED", "APP_USER", saved.getId(), Map.of("role", role));
         return view(saved);
@@ -191,10 +196,16 @@ public class TeamController {
         if (passwordChange) requireOwnerForClinicalRole(user.getRole());
         requireCanAssignRole(role); requireOwnerForClinicalRole(role); validateRole(role); checkProfessionalLimit(tenant, role, request.specialtyCode(), user.getId(), false); validateCompensation(request);
         String email = request.email().trim().toLowerCase(Locale.ROOT);
-        if (!email.equalsIgnoreCase(user.getEmail())) {
+        boolean emailChange = !email.equalsIgnoreCase(user.getEmail());
+        if (emailChange) {
             if (users.findByEmailIgnoreCase(email).filter(other -> !other.getId().equals(user.getId())).isPresent())
                 throw new IllegalArgumentException("E-mail já cadastrado para outro usuário.");
             user.setEmail(email);
+            // Novo endereço NÃO herda o "verificado": sem provar posse da caixa
+            // nova, a confirmação vira só enfeite. Sessões caem até confirmar.
+            user.setEmailVerifiedAt(null);
+            user.bumpAuthVersion();
+            refreshTokens.findAllByUserIdAndRevokedAtIsNull(user.getId()).forEach(token -> token.setRevokedAt(Instant.now()));
         }
         user.setFullName(request.fullName().trim()); user.setRole(role);
         user.setSpecialtyCode(blankToNull(request.specialtyCode())); applyCompensation(user, request);
@@ -205,8 +216,9 @@ public class TeamController {
         }
         if (passwordChange) user.setMustChangePassword(true);
         AppUser saved = users.saveAndFlush(user);
+        if (emailChange) authService.requestEmailConfirmation(saved);
         audit.log(tenant, TenantAccess.userId(), "TEAM_MEMBER_UPDATED", "APP_USER", saved.getId(),
-            Map.of("role", role, "passwordReset", passwordChange));
+            Map.of("role", role, "passwordReset", passwordChange, "emailChanged", emailChange));
         return view(saved);
     }
 
