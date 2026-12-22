@@ -3,7 +3,7 @@ import api, { refreshSession, setAccessToken } from '../api/client'
 
 export type User = { id: string; fullName: string; email: string; role: string; tenantId: string | null; patientId: string | null; employmentType?: string | null; specialtyCode?: string | null }
 type AuthData = { accessToken: string; user: User; clinicName: string; mustChangePassword?: boolean }
-type RegisterResult = { pending: boolean; message: string }
+type RegisterResult = { pending: boolean; status: string; message: string }
 type AuthContextType = {
   user: User | null; clinicName: string; loading: boolean; mustChangePassword: boolean; clearMustChangePassword: () => void
   features: Record<string, boolean> | null; soloMode: boolean
@@ -136,7 +136,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const register = async (payload: Record<string, string | boolean>): Promise<RegisterResult> => {
     const { data } = await api.post<{ status: string; message: string; auth: AuthData | null }>('/auth/register', payload)
     if (data.auth) apply(data.auth)
-    return { pending: data.status !== 'ACTIVE', message: data.message }
+    return { pending: data.status !== 'ACTIVE', status: data.status, message: data.message }
   }
   const switchPortalClinic = async (tenantId: string) => {
     const { data } = await api.post<AuthData>(`/portal/clinics/${encodeURIComponent(tenantId)}/switch`)

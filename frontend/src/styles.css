@@ -359,6 +359,7 @@
 .auth-success{display:flex;align-items:flex-start;gap:9px;padding:12px;border:1px solid #78cba9;background:rgba(42,164,112,.09);border-radius:10px;color:var(--ink);font-size:11px;line-height:1.55}
 .auth-success svg{flex:none;color:#16865b}
 .auth-success a{font-weight:800;color:var(--blue);margin-left:4px}
+.auth-links{display:flex;flex-wrap:wrap;gap:14px;font-size:11px}.auth-links a{font-weight:700;color:var(--blue)}
 .availability-picker{display:grid;gap:14px;padding:15px;border:1px solid var(--line);border-radius:14px;background:var(--surface)}
 .availability-heading{display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap}
 .availability-heading>div:first-child{display:grid;gap:4px}

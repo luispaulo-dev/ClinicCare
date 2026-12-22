@@ -7,7 +7,7 @@ import MyPayrollPage from './pages/MyPayrollPage'
 import ProtectedRoute from './components/ProtectedRoute'
 import ErrorBoundary from './components/ErrorBoundary'
 import AppLayout, { PortalLayout } from './layouts/AppLayout'
-import { LoginPage, RegisterPage } from './pages/AuthPages'
+import { ConfirmEmailPage, LoginPage, RegisterPage, ResendConfirmationPage } from './pages/AuthPages'
 import { DashboardPage, PatientsPage, TeamPage, AgendaPage, RecordsPage, FinancePage, CatalogPage, SettingsPage, PlansPage, NotificationsPage, ReportsPage, PortalPage, ProfilePage } from './pages/Pages'
 import { AppointmentDetailPage, PatientDetailPage, TeamDetailPage, ClinicalRecordDetailPage, FinanceEntryDetailPage, FinanceMetricDetailPage, ReportDetailPage } from './pages/DetailPages'
 import './styles.css'
@@ -32,6 +32,8 @@ function RoutesView() {
     <Route path="/" element={<Navigate to="/login" replace />} />
     <Route path="/login" element={<LoginPage />} />
     <Route path="/cadastro" element={<RegisterPage />} />
+    <Route path="/confirmar-email" element={<ConfirmEmailPage />} />
+    <Route path="/reenviar-confirmacao" element={<ResendConfirmationPage />} />
     <Route element={<ProtectedRoute />}>
       <Route path="/app" element={<AppLayout />}>
         <Route index element={<HomePage />} />
